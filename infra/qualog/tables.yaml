@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: QUALog data tables for a new environment
+Parameters:
+  CreateStandaloneTodo:
+    Type: String
+    AllowedValues:
+    - 'true'
+    - 'false'
+    Default: 'false'
+Conditions:
+  IncludeTodo:
+    Fn::Equals:
+    - Ref: CreateStandaloneTodo
+    - 'true'
+Resources:
+  CustomCertifications:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeType: S
+        AttributeName: id
+      KeySchema:
+      - KeyType: HASH
+        AttributeName: id
+  StudyReports:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeType: S
+        AttributeName: date
+      - AttributeType: S
+        AttributeName: userId
+      KeySchema:
+      - KeyType: HASH
+        AttributeName: userId
+      - KeyType: RANGE
+        AttributeName: date
+  Certifications:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeType: S
+        AttributeName: code
+      KeySchema:
+      - KeyType: HASH
+        AttributeName: code
+  Todo:
+    Type: AWS::DynamoDB::Table
+    Condition: IncludeTodo
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeType: S
+        AttributeName: id
+      KeySchema:
+      - KeyType: HASH
+        AttributeName: id
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+  StudyGoals:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeType: S
+        AttributeName: userId
+      KeySchema:
+      - KeyType: HASH
+        AttributeName: userId
+Outputs:
+  CustomCertificationsName:
+    Value:
+      Ref: CustomCertifications
+  StudyReportsName:
+    Value:
+      Ref: StudyReports
+  CertificationsName:
+    Value:
+      Ref: Certifications
+  TodoName:
+    Condition: IncludeTodo
+    Value:
+      Ref: Todo
+  StudyGoalsName:
+    Value:
+      Ref: StudyGoals
