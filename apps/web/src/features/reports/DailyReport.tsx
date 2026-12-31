@@ -1,5 +1,6 @@
 "use client";
 
+import { shiftStudyDate, studyDate } from "@/lib/studyDate";
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -38,17 +39,9 @@ const buildPlanMap = (plan: PlanDay[]) => {
   return map;
 };
 
-const toDateOnlyString = (value: string) => {
-  const dateObj = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(dateObj.getTime())) return "";
-  return dateObj.toISOString().split("T")[0];
-};
-
 export default function DailyReport() {
   const router = useRouter();
-  const todayStr = new Date().toISOString().split("T")[0];
-
-  const [date, setDate] = useState(todayStr);
+  const [date, setDate] = useState(() => studyDate());
   const [studyTime, setStudyTime] = useState<string>("0");
   const [memo, setMemo] = useState("");
   const [taskStatuses, setTaskStatuses] = useState<Record<string, boolean>>({});
@@ -168,11 +161,8 @@ export default function DailyReport() {
       } else {
         const targetPlan = planByDate[date];
         if (!targetPlan?.tasks?.length) return;
-        const nextDate = toDateOnlyString(date);
-        if (!nextDate) return;
-        const nextDay = new Date(`${nextDate}T00:00:00`);
-        nextDay.setDate(nextDay.getDate() + 1);
-        const nextDateStr = nextDay.toISOString().split("T")[0];
+        const nextDateStr = shiftStudyDate(date, 1);
+        if (!nextDateStr) return;
         setPlanByDate((prev) => ({
           ...prev,
           [date]: { ...targetPlan, tasks: [] },

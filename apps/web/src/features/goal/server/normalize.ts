@@ -1,13 +1,12 @@
+import { MAX_PLAN_DAYS, parseStudyDate, shiftStudyDate, studyDate } from "@/lib/studyDate";
+
 // ==================================================
 // 変換/正規化/日付ユーティリティをまとめる。
 // ==================================================
 
-const MAX_PLAN_DAYS = 366;
 const MAX_TASKS_PER_DAY = 20;
 const MAX_TASK_LENGTH = 200;
 const MAX_THEME_LENGTH = 200;
-const MAX_DATE_LENGTH = 20;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export type GoalPlanDay = {
   date: string;
@@ -25,26 +24,14 @@ function isPlanInputDay(value: unknown): value is PlanInputDay {
   return Boolean(value && typeof value === "object");
 }
 
-export function toDateOnlyString(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * “今日から連番で日付を付ける” 正規化
- * ※あなたの現仕様を維持するならこう。
- * ※将来は「入力されたdateを尊重」へ寄せるのが安全。
- */
+// 保存時は従来どおり、計画を今日から連続した日付に振り直す。
 export function normalizePlanFromToday(plan: unknown) {
   if (!Array.isArray(plan)) return [];
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = studyDate();
 
   return plan.slice(0, MAX_PLAN_DAYS).map((day, index) => {
-    const date = toDateOnlyString(new Date(today.getTime() + index * MS_PER_DAY)).slice(0, MAX_DATE_LENGTH);
+    const date = shiftStudyDate(today, index);
     const inputDay = isPlanInputDay(day) ? day : {};
 
     const theme =
@@ -106,24 +93,16 @@ type PlanDay = {
   tasks: string[];
 };
 
-function formatDateOnly(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 function normalizeDateString(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
 
-  if (DATE_ONLY_REGEX.test(trimmed)) return trimmed;
+  if (DATE_ONLY_REGEX.test(trimmed)) return parseStudyDate(trimmed) ? trimmed : "";
 
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return "";
 
-  parsed.setHours(0, 0, 0, 0);
-  return formatDateOnly(parsed);
+  return studyDate(parsed);
 }
 
 function normalizeTasks(raw: unknown): string[] {
@@ -141,12 +120,6 @@ function normalizeTheme(raw: unknown): string | undefined {
   return t || undefined;
 }
 
-function addDays(dateStr: string, days: number): string {
-  const d = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return "";
-  return formatDateOnly(new Date(d.getTime() + days * MS_PER_DAY));
-}
-
 export function normalizePlanRespectDate(plan: unknown): PlanDay[] {
   if (!Array.isArray(plan)) return [];
 
@@ -161,8 +134,7 @@ export function normalizePlanRespectDate(plan: unknown): PlanDay[] {
   }));
 
   // ---------- step2: dateが空のものを補完 ----------
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = studyDate();
 
   let lastDate = "";
   const filled = raw.map((d) => {
@@ -172,8 +144,8 @@ export function normalizePlanRespectDate(plan: unknown): PlanDay[] {
     }
 
     // date が無い場合のみ補完
-    const base = lastDate || formatDateOnly(today);
-    const nextDate = lastDate ? addDays(base, 1) : base;
+    const base = lastDate || today;
+    const nextDate = lastDate ? shiftStudyDate(base, 1) : base;
     lastDate = nextDate;
 
     return { ...d, date: nextDate };

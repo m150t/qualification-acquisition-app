@@ -2,6 +2,7 @@
 // Goalのユースケース
 // ==================================================
 
+import { shiftStudyDate } from "@/lib/studyDate";
 import { goalInput } from "./input";
 import { hash8, log } from "@/lib/logger";
 import { deleteAllReportsForUser } from "./reportRepo";
@@ -13,13 +14,10 @@ import {
   normalizePlanFromToday,
   normalizeTaskList,
   sortPlanByDate,
-  toDateOnlyString,
 } from "./normalize";
 
 const MAX_CERT_NAME_LENGTH = 200;
 const MAX_THEME_LENGTH = 200;
-const MAX_DATE_LENGTH = 20;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export type ServiceError = { status: number; error: string };
 
@@ -111,12 +109,8 @@ export async function postponePlanDay(params: { requestId: string; userId: strin
     return { ok: true, plan: originalPlan, requestId };
   }
 
-  const targetDate = new Date(`${date}T00:00:00`);
-  if (Number.isNaN(targetDate.getTime())) {
-    return { error: "invalid date", status: 400 as const };
-  }
-
-  const nextDate = toDateOnlyString(new Date(targetDate.getTime() + MS_PER_DAY)).slice(0, MAX_DATE_LENGTH);
+  const nextDate = shiftStudyDate(date, 1);
+  if (!nextDate) return { error: "invalid date", status: 400 as const };
   const nextIndex = plan.findIndex((day) => day?.date === nextDate);
 
   if (nextIndex === -1) {

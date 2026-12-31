@@ -2,6 +2,7 @@
 // Reports のユースケース層（service）
 // ==================================================
 
+import { parseStudyDate } from "@/lib/studyDate";
 import { hash8, log } from "@/lib/logger";
 import {
   deleteAllReports,
@@ -14,7 +15,6 @@ import {
 const MAX_CONTENT_LENGTH = 4000;
 const MAX_TASKS_TRACKED = 100;
 const MAX_DATE_LENGTH = 20;
-const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export type ServiceError = { status: number; error: string };
 
@@ -32,7 +32,7 @@ function validateReportDate(date: unknown): string | ServiceError {
   const d = String(date ?? "").trim();
   if (!d) return { status: 400, error: "date is required" };
   if (d.length > MAX_DATE_LENGTH) return { status: 400, error: "date is too long" };
-  if (!DATE_ONLY_REGEX.test(d)) return { status: 400, error: "date must be YYYY-MM-DD" };
+  if (!parseStudyDate(d)) return { status: 400, error: "date must be YYYY-MM-DD" };
   return d;
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { daysBetween, getPlanWindow, parseStudyDate, shiftStudyDate, studyDate } from "@/lib/studyDate";
 import { useState, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -54,50 +55,15 @@ type ExistingGoal = StudyGoal & {
   certCode: string | null;
 };
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-function parseYmd(ymd: string): Date | null {
-  if (!ymd) return null;
-  const [y, m, d] = ymd.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  const date = new Date(y, m - 1, d);
-  date.setHours(0, 0, 0, 0);
-  return date;
-}
-
-function toDateOnlyString(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function formatJP(dateStr: string): string {
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return dateStr;
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  const d = parseStudyDate(dateStr);
+  if (!d) return dateStr;
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
 }
 
 function calcWeeksUntilExam(examDateStr: string): number | null {
-  const exam = parseYmd(examDateStr);
-  if (!exam) return null;
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const diffMs = exam.getTime() - today.getTime();
-  const diffDays = diffMs / MS_PER_DAY;
-
-  if (diffDays <= 0) return 0;
-  return Math.ceil(diffDays / 7);
-}
-
-function getTodayYmd(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const days = daysBetween(studyDate(), examDateStr);
+  return days === null ? null : Math.max(0, Math.ceil(days / 7));
 }
 
 type ApiPlanItem = {
@@ -108,8 +74,7 @@ type ApiPlanItem = {
 };
 
 function normalizePlanItems(items: ApiPlanItem[]): DayPlan[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = studyDate();
 
   return items.map((item, index) => {
     const rawTopics = Array.isArray(item.tasks)
@@ -121,7 +86,7 @@ function normalizePlanItems(items: ApiPlanItem[]): DayPlan[] {
 
     const date = item.date
       ? item.date
-      : toDateOnlyString(new Date(today.getTime() + index * MS_PER_DAY));
+      : shiftStudyDate(today, index);
 
     return {
       dayIndex: index + 1,
@@ -136,20 +101,14 @@ function normalizePlanItems(items: ApiPlanItem[]): DayPlan[] {
  * APIが死んだ時の超雑フォールバック（weeklyTemplate依存を消す）
  */
 function buildFallbackPlan(examDate: string): DayPlan[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const exam = parseYmd(examDate);
-  if (!exam) return [];
-
-  const diffMs = exam.getTime() - today.getTime();
-  const totalDays = Math.max(1, Math.ceil(diffMs / MS_PER_DAY));
+  const window = getPlanWindow(examDate);
+  if (!window) return [];
+  const { startDate, totalDays } = window;
 
   const baseTopics = ['試験範囲を確認', '公式Doc/教材を読む', '手を動かす', '問題演習', '復習'];
 
   return Array.from({ length: totalDays }).map((_, i) => {
-    const date = new Date(today.getTime() + i * MS_PER_DAY);
-    const dateStr = toDateOnlyString(date);
+    const dateStr = shiftStudyDate(startDate, i);
     const isLast = i === totalDays - 1;
 
     return {
@@ -170,7 +129,7 @@ export default function GoalSetting() {
   const [certifications, setCertifications] = useState<Certification[]>([]);
   const [isLoadingCertifications, setIsLoadingCertifications] = useState(false);
 
-  const [examDate, setExamDate] = useState(getTodayYmd());
+  const [examDate, setExamDate] = useState(studyDate());
   const [weeklyHours, setWeeklyHours] = useState<string>('');
   const [weeksUntilExam, setWeeksUntilExam] = useState<number | null>(null);
 
@@ -350,7 +309,7 @@ export default function GoalSetting() {
       return;
     }
 
-    const exam = parseYmd(examDate);
+    const exam = parseStudyDate(examDate);
     if (!exam) {
       alert('試験日がおかしいです');
       return;
@@ -513,7 +472,7 @@ export default function GoalSetting() {
 
       setSelectedCertCode(resolvedCertCode);
       setCustomCertName(resolvedCertCode === 'other' ? goalData.certName ?? '' : '');
-      setExamDate(goalData.examDate || getTodayYmd());
+      setExamDate(goalData.examDate || studyDate());
       setWeeklyHours(goalData.weeklyHours != null ? String(goalData.weeklyHours) : '');
       setWeeksUntilExam(calcWeeksUntilExam(goalData.examDate));
 
