@@ -54,13 +54,6 @@ type ExistingGoal = StudyGoal & {
   certCode: string | null;
 };
 
-type PlanItem = {
-  date: string;
-  title: string;
-  estimatedMinutes?: number;
-  weekLabel?: string;
-};
-
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function parseYmd(ymd: string): Date | null {
@@ -188,10 +181,13 @@ export default function GoalSetting() {
   const [existingGoal, setExistingGoal] = useState<ExistingGoal | null>(null);
   const [existingGoalPlan, setExistingGoalPlan] = useState<DayPlan[] | null>(null);
 
-  const [isLoadingGoal, setIsLoadingGoal] = useState(false);
+  const [isLoadingGoal, setIsLoadingGoal] = useState(true);
+  const [goalLoadFailed, setGoalLoadFailed] = useState(false);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [isLoadingExistingPlan, setIsLoadingExistingPlan] = useState(false);
-  const [preserveReportsOnSave, setPreserveReportsOnSave] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [planMode, setPlanMode] = useState<'new' | 'edit'>('edit');
+  const shouldResetReports = Boolean(existingGoal) && planMode === 'new';
 
   // ✅ DBの資格 + 「その他」をUIで追加
   const availableCertifications = useMemo<Certification[]>(() => {
@@ -318,12 +314,11 @@ export default function GoalSetting() {
         const res = await fetch('/api/goals', { headers: authHeaders });
 
         if (!res.ok) {
-          console.error('failed to load goal', await res.text());
-          setExistingGoal(null);
-          return;
+          throw new Error('目標を取得できませんでした');
         }
 
         const data = await res.json();
+        setGoalLoadFailed(false);
         if (data.goal) {
           setExistingGoal({
             certCode: data.goal.certCode ?? null,
@@ -340,8 +335,7 @@ export default function GoalSetting() {
         }
       } catch (error) {
         console.error('load goal error', error);
-        setExistingGoal(null);
-        setExistingGoalPlan(null);
+        setGoalLoadFailed(true);
       } finally {
         setIsLoadingGoal(false);
       }
@@ -361,8 +355,6 @@ export default function GoalSetting() {
       alert('試験日がおかしいです');
       return;
     }
-
-    setPreserveReportsOnSave(false);
 
     const parsedWeeklyHours = weeklyHours === '' ? null : Number(weeklyHours);
     const numericWeeklyHours =
@@ -409,6 +401,7 @@ export default function GoalSetting() {
       return;
     }
 
+    setPlanMode('new');
     setPlan(generatedPlan);
     setShowPlan(true);
   };
@@ -419,12 +412,10 @@ export default function GoalSetting() {
       return;
     }
 
-    const shouldOverwrite =
-      !existingGoal ||
-      window.confirm('すでに目標が設定されています。新しい内容で上書きしてもよろしいですか？');
-    if (!shouldOverwrite) return;
-
-    const shouldResetReports = Boolean(existingGoal) && !preserveReportsOnSave;
+    const confirmation = shouldResetReports
+      ? '目標を上書きし、これまでの日報をすべて削除します。元に戻せません。続けますか？'
+      : '日報を残して目標を上書きしますか？';
+    if (existingGoal && !window.confirm(confirmation)) return;
 
     const parsedWeeklyHours = weeklyHours === '' ? null : Number(weeklyHours);
     const numericWeeklyHours =
@@ -436,15 +427,6 @@ export default function GoalSetting() {
       examDate,
       weeklyHours: numericWeeklyHours,
     };
-    window.localStorage.setItem('studyGoal', JSON.stringify(goalPayload));
-
-    const planPayload: PlanItem[] = plan.map((d) => ({
-      date: d.date,
-      title: d.theme,
-      estimatedMinutes: 60,
-      weekLabel: `Day ${d.dayIndex}`,
-    }));
-    window.localStorage.setItem('studyPlan', JSON.stringify(planPayload));
 
     const apiPlan = plan.map((day) => ({
       date: day.date,
@@ -462,6 +444,7 @@ export default function GoalSetting() {
       resetReports: shouldResetReports,
     };
 
+    setIsSaving(true);
     try {
       const authHeaders = await getAuthHeaders();
       const res = await fetch('/api/goals', {
@@ -479,17 +462,18 @@ export default function GoalSetting() {
 
       setExistingGoal(goalPayload);
       setExistingGoalPlan(plan);
-      setPreserveReportsOnSave(false);
+      setPlanMode('edit');
       alert('目標を保存しました！');
     } catch (e) {
       console.error(e);
       alert('通信エラーで保存に失敗しました。接続状況を確認して再度お試しください。');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleEditExistingGoal = async () => {
     setIsLoadingExistingPlan(true);
-    setPreserveReportsOnSave(true);
 
     try {
       let goalData = existingGoal;
@@ -502,14 +486,12 @@ export default function GoalSetting() {
         if (!res.ok) {
           console.error('failed to load goal for edit', await res.text());
           alert('目標情報の読み込みに失敗しました。時間をおいて再度お試しください。');
-          setPreserveReportsOnSave(false);
           return;
         }
 
         const data = await res.json();
         if (!data.goal) {
           alert('現在の目標が見つかりませんでした。');
-          setPreserveReportsOnSave(false);
           return;
         }
 
@@ -536,6 +518,7 @@ export default function GoalSetting() {
       setWeeksUntilExam(calcWeeksUntilExam(goalData.examDate));
 
       const fallbackPlan = buildFallbackPlan(goalData.examDate);
+      setPlanMode('edit');
       setPlan(planData && planData.length > 0 ? planData : fallbackPlan);
 
       setEditingDayIndex(null);
@@ -543,7 +526,6 @@ export default function GoalSetting() {
     } catch (error) {
       console.error('load goal for edit error', error);
       alert('通信エラーで読み込みに失敗しました。接続状況を確認して再度お試しください。');
-      setPreserveReportsOnSave(false);
     } finally {
       setIsLoadingExistingPlan(false);
     }
@@ -588,12 +570,16 @@ export default function GoalSetting() {
             </div>
             <Button
               onClick={handleEditExistingGoal}
-              disabled={isLoadingExistingPlan}
+              disabled={isLoadingExistingPlan || isSaving || isGeneratingPlan}
               className="mt-3 w-full bg-amber-600 text-white hover:bg-amber-700"
             >
               {isLoadingExistingPlan ? '目標を読み込み中...' : '計画を修正する'}
             </Button>
           </Card>
+        )}
+
+        {goalLoadFailed && (
+          <p role="alert">現在の目標を確認できませんでした。上書きを防ぐため保存を停止しています。ページを再読み込みしてください。</p>
         )}
 
         {!existingGoal && isLoadingGoal && (
@@ -802,7 +788,7 @@ export default function GoalSetting() {
               </Button>
               <Button
                 onClick={handleGeneratePlan}
-                disabled={isGeneratingPlan}
+                disabled={isGeneratingPlan || isSaving || isLoadingExistingPlan}
                 className="h-12 flex-1 bg-blue-600 text-white hover:bg-blue-700"
               >
                 {isGeneratingPlan ? '計画を生成中...' : '日付ごとの計画を作成する'}
@@ -911,11 +897,11 @@ export default function GoalSetting() {
 
             {existingGoal && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                すでに登録済みの目標があるため、保存すると上書きされます。内容を確認してから進めてください。
+                {!shouldResetReports ? '日報を残して目標を上書きします。' : '保存すると目標が上書きされ、これまでの日報はすべて削除されます。'}
               </div>
             )}
 
-            <Button onClick={handleSavePlan} className="h-12 w-full bg-blue-600 text-white hover:bg-blue-700">
+            <Button onClick={handleSavePlan} disabled={isLoadingGoal || goalLoadFailed || isSaving || isGeneratingPlan || isLoadingExistingPlan} className="h-12 w-full bg-blue-600 text-white hover:bg-blue-700">
               この目標と計画を確定する
             </Button>
           </div>

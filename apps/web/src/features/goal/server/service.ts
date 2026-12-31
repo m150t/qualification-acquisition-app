@@ -2,6 +2,7 @@
 // Goalのユースケース
 // ==================================================
 
+import { goalInput } from "./input";
 import { hash8, log } from "@/lib/logger";
 import { deleteAllReportsForUser } from "./reportRepo";
 import { deleteGoalItem, getGoalItem, upsertGoalItem, updateGoalPlanOnly } from "./goalRepo";
@@ -26,47 +27,33 @@ export type ServiceError = { status: number; error: string };
 // usecases
 // ----------------------
 
-type GoalRequestBody = {
-  certCode?: unknown;
-  certName?: unknown;
-  examDate?: unknown;
-  weeklyHours?: unknown;
-  weeksUntilExam?: unknown;
-  plan?: unknown;
-  resetReports?: unknown;
-};
-
-function asGoalRequestBody(body: unknown): GoalRequestBody {
-  return body && typeof body === "object" ? body : {};
-}
-
 export async function saveGoal(params: { requestId: string; userId: string; body: unknown }) {
   const { requestId, userId, body } = params;
-  const input = asGoalRequestBody(body);
+  const parsed = goalInput.safeParse(body);
+  if (!parsed.success) return { status: 400, error: "invalid goal" };
+  const input = parsed.data;
 
   const plan = normalizePlanFromToday(input.plan);
-  const resetReports = Boolean(input.resetReports);
 
   const goal = {
     userId,
-    certCode: typeof input.certCode === "string" ? input.certCode : null,
-    certName:
-      typeof input.certName === "string" ? input.certName.slice(0, MAX_CERT_NAME_LENGTH) : null,
-    examDate: typeof input.examDate === "string" ? input.examDate : null,
-    weeklyHours: typeof input.weeklyHours === "number" ? input.weeklyHours : null,
-    weeksUntilExam: typeof input.weeksUntilExam === "number" ? input.weeksUntilExam : null,
+    certCode: input.certCode,
+    certName: input.certName.slice(0, MAX_CERT_NAME_LENGTH),
+    examDate: input.examDate,
+    weeklyHours: input.weeklyHours,
+    weeksUntilExam: input.weeksUntilExam,
     plan,
   };
 
   await upsertGoalItem(goal);
 
-  if (resetReports) {
+  if (input.resetReports) {
     await deleteAllReportsForUser({ userId, requestId });
   }
 
-  if (input.certCode === "other" && typeof input.certName === "string" && input.certName) {
+  if (input.certCode === "other") {
     try {
-      await putCustomCertification({ userId, certName: input.certName });
+      await putCustomCertification({ userId, certName: goal.certName });
     } catch (error) {
       log("error", "failed to save custom certification", {
         requestId,
