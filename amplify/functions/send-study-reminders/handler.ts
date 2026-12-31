@@ -1,5 +1,5 @@
 import { createCipheriv, createECDH, createPrivateKey, createSign, hkdfSync, randomBytes } from "node:crypto";
-import { DynamoDBDocumentClient, QueryCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, paginateQuery, paginateScan, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 
 type Subscription = {
@@ -68,13 +68,16 @@ function isCompleted(report: Report): boolean {
 }
 
 async function completedOn(userId: string, date: string): Promise<boolean> {
-  const result = await ddb.send(new QueryCommand({
+  const pages = paginateQuery({ client: ddb }, {
     TableName: reportsTable,
     KeyConditionExpression: "userId = :userId AND begins_with(#date, :date)",
     ExpressionAttributeNames: { "#date": "date" },
     ExpressionAttributeValues: { ":userId": userId, ":date": `${date}#` },
-  }));
-  return (result.Items ?? []).some((item) => isCompleted(item as Report));
+  });
+  for await (const page of pages) {
+    if (page.Items?.some((item) => isCompleted(item as Report))) return true;
+  }
+  return false;
 }
 
 function vapidAuthorization(endpoint: string, publicKey: string, privateKey: string): string {
@@ -135,20 +138,27 @@ async function sendPush(subscription: Subscription, payload: object): Promise<Re
   });
 }
 
+// Scan は最大 1 MB で区切られるため、全件をメモリに溜めず順に渡す。
+async function* subscribedGoals(): AsyncGenerator<Goal> {
+  const pages = paginateScan({ client: ddb }, { TableName: goalsTable });
+  for await (const page of pages) {
+    for (const goal of (page.Items ?? []) as Goal[]) {
+      if (goal.pushSubscriptions?.length) yield goal;
+    }
+  }
+}
+
 export const handler = async (): Promise<{ sent: number; removed: number }> => {
-  // 通知設定は目標アイテムに保持しているため、目標と購読情報を一度に取得する。
-  const scan = await ddb.send(new ScanCommand({ TableName: goalsTable }));
-  const goals = (scan.Items ?? []) as Goal[];
   const now = new Date();
+  const today = previousDate(now, 0);
   let sent = 0;
   let removed = 0;
 
-  for (const goal of goals) {
-    const today = previousDate(now, 0);
+  for await (const goal of subscribedGoals()) {
     if (!hasTasks(goal, today) || await completedOn(goal.userId, today)) continue;
 
-    // 「3回連続」は、今日を含む3暦日すべてに予定があり、実績がない場合とする。
-    const missedThree = (await Promise.all([0, 1, 2].map(async (days) => {
+    // 今日の未実施は確認済みなので、直前の2暦日だけを調べる。
+    const missedThree = (await Promise.all([1, 2].map(async (days) => {
       const date = previousDate(now, days);
       return hasTasks(goal, date) && !(await completedOn(goal.userId, date));
     }))).every(Boolean);
