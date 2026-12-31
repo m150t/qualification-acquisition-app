@@ -9,19 +9,13 @@ import { buildPlanPrompt } from "./prompt";
 import { parsePlanFromTextResult } from "./parser";
 import { validateGeneratePlanRequest } from "./validators";
 import { createOpenAiClient } from "@/lib/ai/client";
-import { withTimeout } from "@/lib/ai/timeout";
+import { isAbortError, resolveTimeoutMs, withTimeout } from "@/lib/ai/timeout";
 
 const OPENAI_MODEL = "gpt-4.1-mini";
 const OPENAI_MAX_TOKENS = 1200;
 
 export type ServiceError = { status: number; error: string };
 type Ok = { plan: PlanDay[]; warning?: string };
-
-function resolveTimeoutMs(): number {
-  const raw = Number(process.env.PLAN_API_TIMEOUT_MS ?? "30000");
-  if (!Number.isFinite(raw)) return 30000;
-  return Math.min(Math.max(raw, 1000), 60000);
-}
 
 export async function generatePlan(params: {
   requestId: string;
@@ -44,7 +38,7 @@ export async function generatePlan(params: {
       requestId,
       userIdHash: hash8(userId),
       certCode,
-      error: String(e),
+      errorType: e instanceof Error ? e.name : "unknown",
     });
     return null;
   });
@@ -58,14 +52,14 @@ export async function generatePlan(params: {
     log("error", "plan openai client init failed", {
       requestId,
       userIdHash: hash8(userId),
-      error: String(e),
+      errorType: e instanceof Error ? e.name : "unknown",
     });
     return null;
   });
   if (!client) return { status: 500, error: "Server misconfigured" };
 
   // 4) OpenAI call（timeout）
-  const timeoutMs = resolveTimeoutMs();
+  const timeoutMs = resolveTimeoutMs(process.env.PLAN_API_TIMEOUT_MS, 30000);
 
   try {
     const completion = await withTimeout(
@@ -110,8 +104,7 @@ export async function generatePlan(params: {
     return { plan };
   } catch (e: unknown) {
     // timeout（Abort）は warning で返す：UX優先
-    const errorLike = e as { name?: unknown; message?: unknown };
-    if (String(errorLike.name ?? "").includes("Abort") || String(errorLike.message ?? "").toLowerCase().includes("aborted")) {
+    if (isAbortError(e)) {
       log("warn", "plan generate timeout", {
         requestId,
         userIdHash: hash8(userId),
@@ -125,7 +118,7 @@ export async function generatePlan(params: {
       requestId,
       userIdHash: hash8(userId),
       elapsedMs: Date.now() - startedAt,
-      error: String(e),
+      errorType: e instanceof Error ? e.name : "unknown",
     });
     return { status: 500, error: "学習計画の生成に失敗しました" };
   }
