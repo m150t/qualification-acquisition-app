@@ -3,7 +3,7 @@
 // ==================================================
 import { hash8, log } from "@/lib/logger";
 import { createOpenAiClient } from "@/lib/ai/client";
-import { withTimeout, isAbortError } from "@/lib/ai/timeout";
+import { isAbortError, resolveTimeoutMs, withTimeout } from "@/lib/ai/timeout";
 import type { ServiceError } from "@/lib/apiRouteHelpers";
 import { findPlanDay } from "./goalPlanRepo";
 import { buildFeedbackSystemPrompt, buildFeedbackUserPrompt } from "./prompt";
@@ -110,13 +110,11 @@ export async function generateFeedback(params: {
     completionRate,
   });
 
-  // --- OpenAI client（Secrets経由）※このservice内で env を読まない
-  const client = await createOpenAiClient();
-
   // タイムアウトは短めでOK（UX優先）
-  const timeoutMs = Number(process.env.FEEDBACK_API_TIMEOUT_MS ?? "8000");
+  const timeoutMs = resolveTimeoutMs(process.env.FEEDBACK_API_TIMEOUT_MS, 8000);
 
   try {
+    const client = await createOpenAiClient();
     const completion = await withTimeout(
       (signal) =>
         client.chat.completions.create(
@@ -130,7 +128,7 @@ export async function generateFeedback(params: {
           },
           { signal },
         ),
-      Number.isFinite(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 60000) : 8000,
+      timeoutMs,
     );
 
     const commentText = completion.choices?.[0]?.message?.content?.trim() ?? "";
@@ -156,12 +154,11 @@ export async function generateFeedback(params: {
     return { comment: commentText };
   } catch (e) {
     // タイムアウトは “失敗” 扱いにしない（200で固定文返し）
-    const errorLike = e as { message?: unknown };
-    if (isAbortError(e) || String(errorLike.message ?? e).toLowerCase().includes("aborted")) {
+    if (isAbortError(e)) {
       return { comment: "今日はここまででも十分！次は計画と照らして1点だけ復習しよう。" };
     }
 
-    log("error", "feedback error", { requestId, userIdHash: hash8(userId), error: String(e) });
+    log("error", "feedback error", { requestId, userIdHash: hash8(userId), errorType: e instanceof Error ? e.name : "unknown" });
     return { status: 500, error: "AIコメント生成に失敗しました" } satisfies ServiceError;
   }
 }
