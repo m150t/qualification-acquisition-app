@@ -40,3 +40,25 @@ Hosting の環境変数から確認できた参照は上図の2件。5テーブ�
 3. 作成後は StudyGoalsName → DDB_GOALS_TABLE、StudyReportsName → DDB_REPORTS_TABLE と設定し、DDB_REGION を合わせる。残りのテーブル名を直接指定する箇所と IAM 権限も接続前に確認する。
 
 この手順は新規環境向け。稼働中のスタックへの上書きや既存データの復元には使用しない。
+
+## 次のアプリで使う [starter.yaml](starter.yaml)
+
+新しい AWS 環境用の独立した CloudFormation スタック。既存の Amplify Gen 2 と並行して同じ認証基盤を管理しない。ユーザー、データ、Web Push の購読情報は移行しない。
+
+1. `cfn-lint infra/qualog/*.yaml` で検証し、CloudFormation で新規スタックの変更セットを確認する。IAM ロール作成には CAPABILITY_IAM が必要。初期値では Cognito、Lambda、14日保存のログ、IAM ロール、無効な Scheduler が作成対象になる。作成・利用には料金が発生し得る。
+2. メールアドレスで登録し、メール確認後に SRP でログインする。ブラウザ用クライアントはシークレット不要。出力 UserPoolId と UserPoolClientId を下記の公開設定に使う。Amplify JS v6 の初期化例を示す。
+
+```ts
+import { Amplify } from "aws-amplify";
+
+const userPoolId = process.env.NEXT_PUBLIC_USER_POOL_ID;
+const userPoolClientId = process.env.NEXT_PUBLIC_USER_POOL_CLIENT_ID;
+if (!userPoolId || !userPoolClientId) throw new Error("Cognito の設定が必要です");
+Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId } } });
+```
+
+3. WorkerName の Lambda を空のイベントで試し、ログに daily と ok が出ることを確認する。ScheduleState を ENABLED にすると毎日20時（東京）に実行する。通知処理、DynamoDB アクセス権、外部 API キーは含まない。業務処理を追加する際は再実行時の重複を防ぎ、必要なテーブルだけに実行ロールの権限を付与する。
+4. Hosting は任意。新しい Next.js リポジトリに Amplify GitHub App のアクセスを許可し、同一リージョンの Secrets Manager に接続用トークンをプレーンテキストの単一値として保存する。デプロイロールに対象の GetSecretValue 権限を付ける。Repository に GitHub HTTPS URL、GitHubTokenSecretName にシークレット名、BranchName に対象ブランチを指定する。トークンの値は入力しない。公開設定2件は自動で渡る。自動ビルドは無効のため Amplify で手動ビルドする。
+5. Hosting はルートに package-lock.json があり npm run build で .next を出力する構成を想定する。旧 apps/web 構成ではビルド設定を調整する。テーブルは必要に応じて別途 tables.yaml で作成する。
+
+削除時はユーザープールが残る。クライアントは削除されるため、残したユーザープールを再利用する場合は新しいクライアントを設定する。外部で作成したシークレットも別途管理する。
