@@ -1,17 +1,14 @@
 "use client";
 
 import { Amplify } from "aws-amplify";
-import { useEffect } from "react";
-import outputs from "../../amplify_outputs.json"; 
+import type { ReactNode } from "react";
+import outputs from "../../amplify_outputs.json";
 
-let configured = false;
+// 子画面の初回セッション確認より先に、ブラウザ側の設定を済ませる。
+if (typeof window !== "undefined") {
+  Amplify.configure(outputs);
+}
 
-export default function Providers({ children }: { children: React.ReactNode }) {
-  useEffect(() => {
-    if (configured) return;
-    Amplify.configure(outputs);
-    configured = true;
-  }, []);
-
+export default function Providers({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
