@@ -79,7 +79,8 @@ async function loadJwks(): Promise<Jwk[]> {
 
 function assertBasicClaims(payload: JwtPayload) {
   if (payload.iss !== ISSUER) throw new Error("invalid issuer");
-  if (!payload.exp) throw new Error("exp missing");
+  if (typeof payload.sub !== "string" || !payload.sub.trim()) throw new Error("invalid subject");
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) throw new Error("invalid expiry");
   if (Date.now() >= payload.exp * 1000) throw new Error("token expired");
 
   // token_use は必須（Cognitoの仕様上ある）
@@ -109,8 +110,8 @@ async function verifyJwt(token: string): Promise<JwtPayload> {
   };
   const payload = JSON.parse(base64UrlDecode(payloadB64).toString("utf8")) as JwtPayload;
 
-  if (header.alg && header.alg !== "RS256") throw new Error("unsupported alg");
-  if (!header.kid) throw new Error("kid missing");
+  if (header.alg !== "RS256") throw new Error("unsupported alg");
+  if (typeof header.kid !== "string" || !header.kid) throw new Error("kid missing");
 
   assertBasicClaims(payload);
 
@@ -133,12 +134,11 @@ async function verifyJwt(token: string): Promise<JwtPayload> {
 
 export async function requireAuth(req: NextRequest): Promise<AuthResult | null> {
   const header = req.headers.get("authorization") ?? "";
-  const match = header.match(/^Bearer\s+(.+)$/i);
+  const match = header.match(/^Bearer +([^\s,]+)$/i);
   if (!match) return null;
 
   try {
     const payload = await verifyJwt(match[1]);
-    if (!payload.sub) return null;
 
     return {
       userId: payload.sub,
