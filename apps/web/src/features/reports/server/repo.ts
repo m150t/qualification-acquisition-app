@@ -4,11 +4,11 @@
 // ==================================================
 
 import {
-  BatchWriteCommand,
   PutCommand,
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { batchDelete } from "@/lib/batchDelete";
 import { ddb } from "@/lib/dynamodb";
 
 const REPORTS_TABLE = process.env.DDB_REPORTS_TABLE || "StudyReports";
@@ -129,23 +129,5 @@ export async function deleteAllReports(userId: string) {
     lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
   } while (lastKey);
 
-  // 25件ずつ削除（UnprocessedItems リトライ最大5回）
-  for (let i = 0; i < items.length; i += 25) {
-    let unprocessed = items.slice(i, i + 25).map((it) => ({
-      DeleteRequest: { Key: { userId: it.userId, date: it.date } },
-    }));
-
-    let attempts = 0;
-    while (unprocessed.length > 0 && attempts < 5) {
-      const res = await ddb.send(
-        new BatchWriteCommand({
-          RequestItems: { [REPORTS_TABLE]: unprocessed },
-        }),
-      );
-      unprocessed = (res.UnprocessedItems?.[REPORTS_TABLE] as typeof unprocessed | undefined) ?? [];
-      attempts += 1;
-    }
-  }
-
-  return items.length;
+  return batchDelete(ddb, REPORTS_TABLE, items);
 }
