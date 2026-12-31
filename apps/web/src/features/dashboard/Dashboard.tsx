@@ -1,5 +1,6 @@
 "use client";
 
+import { daysBetween, parseStudyDate, shiftStudyDate, studyDate } from "@/lib/studyDate";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
@@ -53,22 +54,6 @@ function toNumber(value: unknown): number | null {
   return null;
 }
 
-function makeDateKey(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function parseYmd(ymd: string): Date | null {
-  if (!ymd) return null;
-  const [y, m, d] = ymd.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  const date = new Date(y, m - 1, d);
-  date.setHours(0, 0, 0, 0);
-  return date;
-}
-
 function getDayPlanTasks(plan: DayPlan): string[] {
   if (Array.isArray(plan.topics)) return plan.topics;
   if (Array.isArray(plan.tasks)) return plan.tasks;
@@ -85,13 +70,7 @@ export default function Dashboard() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isProcessingResult, setIsProcessingResult] = useState(false);
 
-  // 「今日」のキー（0:00固定）
-  const todayDate = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
-  const todayKey = useMemo(() => makeDateKey(todayDate), [todayDate]);
+  const [todayKey, setTodayKey] = useState(() => studyDate());
 
   // -----------------------------
   // API から goal / plan / reports を読む
@@ -199,11 +178,13 @@ export default function Dashboard() {
 
   useEffect(() => {
     const handleFocus = () => {
-      fetchAll();
+      const current = studyDate();
+      if (current !== todayKey) setTodayKey(current);
+      else fetchAll();
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        fetchAll();
+        handleFocus();
       }
     };
 
@@ -214,7 +195,7 @@ export default function Dashboard() {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [fetchAll]);
+  }, [fetchAll, todayKey]);
 
   // 日付ごと最新の日報
   const reportsByDate = useMemo(() => {
@@ -260,21 +241,7 @@ export default function Dashboard() {
   }, [reports]);
 
   // 試験日まであと何日
-  const daysUntilExam = useMemo(() => {
-    if (!goal?.examDate) return null;
-    const exam = new Date(goal.examDate);
-    if (Number.isNaN(exam.getTime())) return null;
-
-    const examDateOnly = new Date(
-      exam.getFullYear(),
-      exam.getMonth(),
-      exam.getDate(),
-    );
-    const diffMs = examDateOnly.getTime() - todayDate.getTime();
-    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    return diffDays;
-  }, [goal, todayDate]);
-
+  const daysUntilExam = goal?.examDate ? daysBetween(todayKey, goal.examDate) : null;
   const displayDaysUntilExam =
     daysUntilExam == null ? null : Math.max(0, daysUntilExam);
   const isExamOver = daysUntilExam != null && daysUntilExam < 0;
@@ -282,39 +249,22 @@ export default function Dashboard() {
   // 連続日数（今日からさかのぼり）
   const streakDays = useMemo(() => {
     let count = 0;
-    const d = new Date(todayDate);
-
-    while (true) {
-      const key = makeDateKey(d);
-      if (dateHasStudy.has(key)) {
-        count += 1;
-        d.setDate(d.getDate() - 1);
-      } else {
-        break;
-      }
+    let key = todayKey;
+    while (key && dateHasStudy.has(key)) {
+      count += 1;
+      key = shiftStudyDate(key, -1);
     }
     return count;
-  }, [todayDate, dateHasStudy]);
+  }, [todayKey, dateHasStudy]);
 
   const shouldShowPlanReview = useMemo(() => {
     if (!totalPlannedTasks) return false;
-    const lastReportDate = latestReport ? parseYmd(latestReport.date) : null;
-    let baseDate = lastReportDate;
-    if (!baseDate) {
-      const pastPlanDates = plannedDates
-        .map(parseYmd)
-        .filter((date): date is Date => Boolean(date))
-        .filter((date) => date <= todayDate);
-      if (!pastPlanDates.length) return false;
-      baseDate = pastPlanDates.reduce(
-        (earliest, current) => (current < earliest ? current : earliest),
-        pastPlanDates[0],
-      );
-    }
-    const diffMs = todayDate.getTime() - baseDate.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    return diffDays >= 3;
-  }, [latestReport, plannedDates, todayDate, totalPlannedTasks]);
+    const last = latestReport?.date;
+    const base = last && parseStudyDate(last)
+      ? last
+      : plannedDates.filter(date => date <= todayKey && parseStudyDate(date)).sort()[0];
+    return !!base && (daysBetween(base, todayKey) ?? 0) >= 3;
+  }, [latestReport, plannedDates, todayKey, totalPlannedTasks]);
 
   // 完了タスク数（各日付の最新日報の tasksCompleted 合計）
   const totalTasksCompleted = useMemo(

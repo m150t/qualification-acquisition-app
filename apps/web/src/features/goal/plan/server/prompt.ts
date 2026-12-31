@@ -2,56 +2,11 @@
 // OpenAIへ渡す「prompt部品」を生成する
 // ==================================================
 
+import { getPlanWindow } from "@/lib/studyDate";
 import type { ExamGuide, GeneratePlanRequest } from "./types";
 
 const MAX_EXAM_GUIDE_CHARS = 1500;
-const MAX_PLAN_DAYS = 366;
-const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-function normalizeDateString(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  if (DATE_ONLY_REGEX.test(trimmed)) return trimmed;
-
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) return trimmed.slice(0, 20);
-
-  parsed.setHours(0, 0, 0, 0);
-  const y = parsed.getFullYear();
-  const m = String(parsed.getMonth() + 1).padStart(2, "0");
-  const d = String(parsed.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function formatDateOnly(value: Date): string {
-  const y = value.getFullYear();
-  const m = String(value.getMonth() + 1).padStart(2, "0");
-  const d = String(value.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-/**
- * 試験日から「今日〜試験前日」までの window を決める
- */
-export function getPlanWindow(examDateInput: string, today = new Date()) {
-  const normalized = normalizeDateString(examDateInput);
-  const examDate = new Date(normalized);
-  if (Number.isNaN(examDate.getTime())) return null;
-
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
-
-  const diffMs = examDate.getTime() - start.getTime();
-  const daysUntilExam = Math.max(1, Math.ceil(diffMs / MS_PER_DAY));
-  const end = new Date(start.getTime() + (daysUntilExam - 1) * MS_PER_DAY);
-
-  return {
-    startDate: formatDateOnly(start),
-    endDate: formatDateOnly(end),
-    totalDays: Math.min(daysUntilExam, MAX_PLAN_DAYS),
-  };
-}
+export { getPlanWindow };
 
 function formatExamGuide(guide: ExamGuide | null): string {
   if (!guide) return "試験ガイド情報: 未登録";
@@ -95,7 +50,7 @@ export function buildPlanPrompt(req: GeneratePlanRequest, examGuide: ExamGuide |
   const user = `
 資格名: ${req.goal.certName ?? "未設定"}
 試験日: ${req.goal.examDate}
-学習期間: ${w.startDate} から ${w.endDate} までの合計 ${w.totalDays} 日（試験日は含めない）
+学習期間: ${w.startDate} から ${w.endDate} までの合計 ${w.totalDays} 日${w.startDate < req.goal.examDate ? "（試験日は含めない）" : "（本日分のみ）"}
 目標の学習時間: ${req.goal.weeklyHours ?? "未設定"} 時間/週
 
 ${guideSection}
