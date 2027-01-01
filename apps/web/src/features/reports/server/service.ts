@@ -53,6 +53,7 @@ function validateNonNegative(name: string, value: number | null): ServiceError |
 // usecases
 // ----------------------
 type ReportRequestBody = {
+  savedAt?: unknown;
   date?: unknown;
   studyTime?: unknown;
   tasksCompleted?: unknown;
@@ -124,7 +125,7 @@ export async function saveReport(params: { userId: string; body: unknown; reques
       hasAiComment: Boolean(input.aiComment),
     });
 
-    return { ok: true, requestId };
+    return { ok: true, requestId, savedAt };
   } catch (e) {
     log("error", "reports post error", { requestId, userIdHash: hash8(userId), error: String(e) });
     return { status: 500, error: "failed to save report" } satisfies ServiceError;
@@ -188,12 +189,6 @@ export async function patchAiComment(params: { userId: string; body: unknown; re
   const { userId, body, requestId } = params;
   const input = asReportRequestBody(body);
 
-  // PATCH /api/reports は「同日で最新の日報1件」を対象にコメントを更新する。
-  // 処理の流れ:
-  // 1) 入力値を検証（date, aiComment）
-  // 2) reportDate から更新対象レコードのキーを探索
-  // 3) 見つかった1件に対して update
-  // 4) 各段階で requestId と user hash をログに残して追跡可能にする
   const reportDateOrErr = validateReportDate(input.date);
   if (typeof reportDateOrErr !== "string") {
     log("warn", "reports patch validation error", {
@@ -204,6 +199,15 @@ export async function patchAiComment(params: { userId: string; body: unknown; re
     return reportDateOrErr;
   }
   const reportDate = reportDateOrErr;
+
+  const { savedAt } = input;
+  if (savedAt !== undefined && (
+    typeof savedAt !== "string" ||
+    !Number.isFinite(Date.parse(savedAt)) ||
+    new Date(savedAt).toISOString() !== savedAt
+  )) {
+    return { status: 400, error: "invalid savedAt" } satisfies ServiceError;
+  }
 
   const aiCommentOrErr = validateAiComment(input.aiComment);
   if (typeof aiCommentOrErr !== "string") {
@@ -226,8 +230,10 @@ export async function patchAiComment(params: { userId: string; body: unknown; re
   });
 
   try {
-    // 「同日で最新」を引くため、まず日付でキーを検索する。
-    const key = await findLatestReportKeyByReportDate(userId, reportDate);
+    // 旧クライアントだけは従来通り同日の最新記録に反映する。
+    const key = savedAt === undefined
+      ? await findLatestReportKeyByReportDate(userId, reportDate)
+      : { userId, date: `${reportDate}#${savedAt}` };
     if (!key) {
       log("warn", "reports patch target not found", {
         requestId,
@@ -248,6 +254,9 @@ export async function patchAiComment(params: { userId: string; body: unknown; re
 
     return { ok: true, requestId };
   } catch (e) {
+    if (e instanceof Error && e.name === "ConditionalCheckFailedException") {
+      return { status: 404, error: "report not found" } satisfies ServiceError;
+    }
     log("error", "reports patch error", { requestId, userIdHash: hash8(userId), date: reportDate, error: String(e) });
     return { status: 500, error: "failed to update report" } satisfies ServiceError;
   }

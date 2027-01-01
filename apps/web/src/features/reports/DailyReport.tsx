@@ -215,6 +215,7 @@ export default function DailyReport() {
         return;
       }
 
+      const saved: { savedAt?: string } = await reportRes.json();
       setReportsByDate((prev) => ({
         ...prev,
         [date]: { date, content: memo, taskStatuses },
@@ -261,6 +262,7 @@ export default function DailyReport() {
           },
           body: JSON.stringify({
             date,
+            savedAt: saved.savedAt,
             aiComment: data.comment,
           }),
         });
