@@ -12,11 +12,9 @@ import { ChevronLeft, Sparkles, Clock, CircleCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { getAuthHeaders } from "@/lib/authClient";
 
-type DailyReportItem = {
-  date: string;
-  content?: string;
-  taskStatuses?: Record<string, boolean> | null;
-};
+import { studyByDate, type Report } from "./studyByDate";
+
+type DailyReportItem = Pick<Report, "date" | "content" | "taskStatuses" | "studyTime">;
 
 type PlanDay = {
   date: string; // "YYYY-MM-DD"
@@ -112,11 +110,11 @@ export default function DailyReport() {
         const res = await fetch("/api/reports", { headers: authHeaders });
         if (!res.ok) return;
         const data = await res.json().catch(() => ({}));
-        const reports: DailyReportItem[] = Array.isArray(data.reports) ? data.reports : [];
+        const reports: Report[] = Array.isArray(data.reports) ? data.reports : [];
+        const { days } = studyByDate(reports);
         const byDate: Record<string, DailyReportItem> = {};
-        for (const r of reports) {
-          if (typeof r?.date !== "string") continue;
-          if (!byDate[r.date]) byDate[r.date] = r;
+        for (const [key, { latest, hours }] of days) {
+          byDate[key] = { ...latest, studyTime: hours };
         }
         setReportsByDate(byDate);
       } catch (e) {
@@ -129,6 +127,7 @@ export default function DailyReport() {
 
   useEffect(() => {
     const report = reportsByDate[date];
+    setStudyTime(String(report?.studyTime ?? 0));
     setMemo(typeof report?.content === "string" ? report.content : "");
     setTaskStatuses(report?.taskStatuses && typeof report.taskStatuses === "object" ? report.taskStatuses : {});
   }, [date, reportsByDate]);
@@ -218,7 +217,7 @@ export default function DailyReport() {
       const saved: { savedAt?: string } = await reportRes.json();
       setReportsByDate((prev) => ({
         ...prev,
-        [date]: { date, content: memo, taskStatuses },
+        [date]: { date, content: memo, taskStatuses, studyTime: Number(studyTime) },
       }));
 
       // ② コメント生成API呼び出し（保存した日報内容を渡してコメント候補を取得）
@@ -318,8 +317,8 @@ export default function DailyReport() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="study-time">学習時間</Label>
-                <Select value={studyTime} onValueChange={setStudyTime}>
+                <Label htmlFor="study-time">この日の合計学習時間</Label>
+                <Select disabled={isSaving} value={studyTime} onValueChange={setStudyTime}>
                   <SelectTrigger id="study-time" className="bg-white">
                     <SelectValue placeholder="学習時間を選択" />
                   </SelectTrigger>
@@ -329,6 +328,7 @@ export default function DailyReport() {
                     ))}
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-gray-600">同じ日の記録は、最後に保存した合計時間が反映されます。</p>
               </div>
             </div>
           </div>

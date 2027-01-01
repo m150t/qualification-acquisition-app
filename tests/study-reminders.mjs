@@ -38,14 +38,16 @@ test("購読のない目標を除外し、次のページの日本時間の予�
   assert.deepEqual(calls, ["scan", "scan", "2026-01-02#"]);
 });
 
-test("日報の次ページに完了記録があれば配信せず、以降のページも読まない", async (t) => {
+test("空ページの次にある最新日報が完了なら配信しない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   let queries = 0;
   t.mock.method(DynamoDBDocumentClient.prototype, "send", (command) => {
     if (command instanceof ScanCommand) return { Items: [goal] };
     assert.ok(command instanceof QueryCommand);
     queries++;
-    if (queries === 1) return { Items: [{ studyTime: 0 }], LastEvaluatedKey: cursor };
+    assert.equal(command.input.ScanIndexForward, false);
+    assert.equal(command.input.Limit, 1);
+    if (queries === 1) return { Items: [], LastEvaluatedKey: cursor };
     assert.deepEqual(command.input.ExclusiveStartKey, cursor);
     assert.equal(queries, 2);
     return { Items: [{ taskStatuses: { task: true } }], LastEvaluatedKey: { userId: "next" } };
@@ -63,9 +65,10 @@ test("未実施が続いても当日の日報を二重取得しない", async (t
     if (command instanceof ScanCommand) {
       return { Items: [{ ...goal, plan: days.map(date => ({ date, topics: ["topic"] })) }] };
     }
+    assert.equal(command.input.ExclusiveStartKey, undefined);
     dates.push(command.input.ExpressionAttributeValues[":date"]);
     if (dates.length === 3) throw noDelivery;
-    return { Items: [] };
+    return { Items: [{ studyTime: 0 }], LastEvaluatedKey: cursor };
   });
   await assert.rejects(handler(), noDelivery);
   assert.deepEqual(dates, days.map(date => date + "#"));

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from "react";
 import { studyDate } from "@/lib/studyDate";
-import type { Report } from "./summarizeStudy";
+import type { Report } from "../reports/studyByDate";
 import { getAuthHeaders } from "@/lib/authClient";
 
 type StudyGoal = {

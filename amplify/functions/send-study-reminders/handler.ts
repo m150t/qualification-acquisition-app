@@ -68,12 +68,15 @@ function isCompleted(report: Report): boolean {
 async function completedOn(userId: string, date: string): Promise<boolean> {
   const pages = paginateQuery({ client: ddb }, {
     TableName: reportsTable,
+    // ソートキーは学習日#保存時刻。訂正前の日報で通知判定を上書きしない。
+    ScanIndexForward: false,
+    Limit: 1,
     KeyConditionExpression: "userId = :userId AND begins_with(#date, :date)",
     ExpressionAttributeNames: { "#date": "date" },
     ExpressionAttributeValues: { ":userId": userId, ":date": `${date}#` },
   });
   for await (const page of pages) {
-    if (page.Items?.some((item) => isCompleted(item as Report))) return true;
+    if (page.Items?.length) return isCompleted(page.Items[0] as Report);
   }
   return false;
 }
