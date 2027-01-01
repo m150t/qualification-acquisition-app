@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 const hooks = registerHooks({
   resolve(name, context, next) {
+    if (name === "../reports/studyByDate") return next(name + ".ts", context);
     if (name === "@/lib/studyDate") {
       return next(new URL("../apps/web/src/lib/studyDate.ts", import.meta.url).href, context);
     }
@@ -12,6 +13,7 @@ const hooks = registerHooks({
 });
 const { summarizeStudy } = await import("../apps/web/src/features/dashboard/summarizeStudy.ts");
 const { buildFallbackPlan, normalizePlanItems } = await import("../apps/web/src/features/goal/planItems.ts");
+const { studyByDate, monthTotals } = await import("../apps/web/src/features/reports/studyByDate.ts");
 hooks.deregister();
 
 test("同じ日の最新日報だけを集計し、年をまたいで連続日数を数える", () => {
@@ -43,4 +45,42 @@ test("計画の旧形式と新形式を読み、日本時間で標準計画を�
   assert.deepEqual(items.map(day => day.topics), [["復習"], ["模試"]]);
   assert.deepEqual(buildFallbackPlan("2028-03-01").map(day => day.date), ["2028-02-28", "2028-02-29"]);
   assert.deepEqual(buildFallbackPlan("invalid"), []);
+});
+
+test("同日に1時間から2時間へ更新した場合、両画面で2時間になる", () => {
+  const date = "2027-01-01";
+  const reports = [1, 2].map((studyTime, i) => ({
+    date, studyTime, savedAt: date + "T0" + i + ":00Z", tasksCompleted: i,
+  }));
+  for (const rows of [reports, [...reports].reverse()]) {
+    const summary = summarizeStudy(rows, date, [], 3);
+    assert.equal(summary.totalStudyHoursText, "2");
+    assert.equal(summary.totalTasksCompleted, 1);
+    assert.equal(summary.latestReport.studyTime, 2);
+    assert.equal(summary.streakDays, 1);
+    const { days } = studyByDate(rows);
+    assert.equal(days.get(date).hours, 2);
+    assert.deepEqual(monthTotals(days, "2027-01"), { daysCompleted: 1, totalHours: 2 });
+  }
+});
+
+test("月初の記録は前月に含めず、無効な時間や日付を除く", () => {
+  const { days } = studyByDate([
+    { date: "2028-02-29", studyTime: 0.5 },
+    { date: "2028-02-30", studyTime: 4 },
+    { date: "2028-03-01", studyTime: 2 },
+    { date: "2028-03-02", studyTime: -1 },
+    { date: "2028-03-03", studyTime: null },
+  ]);
+  assert.deepEqual(monthTotals(days, "2028-02"), { daysCompleted: 1, totalHours: 0.5 });
+  assert.deepEqual(monthTotals(days, "2028-03"), { daysCompleted: 1, totalHours: 2 });
+});
+
+test("0時間に訂正した日は学習日数と連続記録から除く", () => {
+  const date = "2027-01-01";
+  const rows = [2, 0].map((studyTime, i) => ({ date, studyTime, savedAt: date + "T0" + i + ":00Z" }));
+  const summary = summarizeStudy(rows, date, [], 0);
+  assert.equal(summary.streakDays, 0);
+  assert.equal(summary.totalStudyHoursText, "0");
+  assert.deepEqual(monthTotals(studyByDate(rows).days, "2027-01"), { daysCompleted: 0, totalHours: 0 });
 });

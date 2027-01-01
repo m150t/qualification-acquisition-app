@@ -6,6 +6,9 @@ import { Card } from "@/components/ui/card";
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getAuthHeaders } from '@/lib/authClient';
 
+import { studyByDate, monthTotals, type Report } from "../reports/studyByDate";
+import { studyDate } from "@/lib/studyDate";
+
 const weekDays = ['月', '火', '水', '木', '金', '土', '日'];
 const monthDays = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -13,14 +16,6 @@ type StudyDayData = {
   planned: boolean;
   completed: boolean;
   hours?: number;
-};
-
-type Report = {
-  date: string; // "YYYY-MM-DD"
-  studyTime: number | null;
-  tasksCompleted: number | null;
-  content: string;
-  savedAt: string;
 };
 
 type PlanDay = {
@@ -31,7 +26,7 @@ type PlanDay = {
 
 export default function CalendarView() {
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => new Date(studyDate() + "T12:00:00"));
 
   const [studyData, setStudyData] = useState<Record<string, StudyDayData>>({});
   const [monthlyStats, setMonthlyStats] = useState({
@@ -77,43 +72,16 @@ export default function CalendarView() {
 
         const data = await res.json();
         const reports: Report[] = Array.isArray(data.reports) ? data.reports : [];
+        const { days } = studyByDate(reports);
         const map: Record<string, StudyDayData> = {};
-
-        for (const r of reports) {
-          if (!r.date) continue;
-          const key = r.date;
-          const hours = typeof r.studyTime === 'number' ? r.studyTime : 0;
-
-          if (!map[key]) {
-            map[key] = {
-              planned: false, // planとの連携は別で表示するのでここはfalseのままでOK
-              completed: hours > 0,
-              hours,
-            };
-          } else {
-            map[key].completed = map[key].completed || hours > 0;
-            map[key].hours = (map[key].hours || 0) + hours;
-          }
+        for (const [date, { hours }] of days) {
+          map[date] = { planned: false, completed: hours > 0, hours };
         }
-
         setStudyData(map);
 
-        // 今月の統計
-        const now = currentDate;
-        const year = now.getFullYear();
-        const month = now.getMonth();
-
-        let daysCompleted = 0;
-        let totalHours = 0;
-
-        Object.entries(map).forEach(([dateStr, dData]) => {
-          const d = new Date(dateStr);
-          if (d.getFullYear() === year && d.getMonth() === month && dData.completed) {
-            daysCompleted += 1;
-            totalHours += dData.hours || 0;
-          }
-        });
-
+        const year = currentDate.getFullYear();
+        const month = currentDate.getMonth();
+        const { daysCompleted, totalHours } = monthTotals(days, getDateKey(currentDate).slice(0, 7));
         const lastDay = new Date(year, month + 1, 0).getDate();
         const achievementRate =
           lastDay > 0 ? Math.min(100, Math.round((daysCompleted / lastDay) * 100)) : 0;
@@ -221,13 +189,13 @@ export default function CalendarView() {
 
   const navigateMonth = (direction: 'prev' | 'next') => {
     const newDate = new Date(currentDate);
-    newDate.setMonth(newDate.getMonth() + (direction === 'next' ? 1 : -1));
+    newDate.setMonth(newDate.getMonth() + (direction === 'next' ? 1 : -1), 1);
     setCurrentDate(newDate);
   };
 
   const visibleSelectedDateKey = (() => {
     if (!selectedDateKey) return null;
-    const d = new Date(selectedDateKey);
+    const d = new Date(selectedDateKey + "T12:00:00");
     if (d.getFullYear() !== currentDate.getFullYear() || d.getMonth() !== currentDate.getMonth()) {
       return null;
     }
@@ -302,7 +270,7 @@ export default function CalendarView() {
                 const dateKey = getDateKey(date);
                 const data = studyData[dateKey];
                 const plannedCount = planByDate[dateKey]?.tasks?.length ?? 0;
-                const isToday = date.toDateString() === new Date().toDateString();
+                const isToday = dateKey === studyDate();
                 const isSelected = visibleSelectedDateKey === dateKey;
 
                 return (
@@ -394,7 +362,7 @@ export default function CalendarView() {
                 const data = studyData[dateKey];
                 const plannedCount = planByDate[dateKey]?.tasks?.length ?? 0;
 
-                const isToday = date.toDateString() === new Date().toDateString();
+                const isToday = dateKey === studyDate();
                 const isCurrentMonth = date.getMonth() === currentDate.getMonth();
                 const isSelected = visibleSelectedDateKey === dateKey;
 

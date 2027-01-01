@@ -1,13 +1,6 @@
 import { daysBetween, parseStudyDate, shiftStudyDate } from "@/lib/studyDate";
 
-export type Report = {
-  date: string; // 'YYYY-MM-DD'
-  studyTime: number | null;
-  tasksCompleted: number | null;
-  content: string;
-  aiComment?: string;
-  savedAt: string;
-};
+import { studyByDate, type Report } from "../reports/studyByDate";
 
 function toNumber(value: unknown): number | null {
   const parsed = typeof value === "string" ? Number(value) : value;
@@ -17,31 +10,22 @@ function toNumber(value: unknown): number | null {
   return null;
 }
 
-// 同じ日の再記録は最新の1件だけを集計する。
 export function summarizeStudy(reports: Report[], todayKey: string, plannedDates: string[], totalPlannedTasks: number) {
-  const byDate = new Map<string, Report>();
-  for (const report of reports) {
-    if (!report.date) continue;
-    const existing = byDate.get(report.date);
-    if (!existing || (Date.parse(report.savedAt) || 0) > (Date.parse(existing.savedAt) || 0)) {
-      byDate.set(report.date, report);
-    }
-  }
+  const { days, latestReport } = studyByDate(reports);
 
   let totalTasksCompleted = 0;
   let totalStudyHours = 0;
-  for (const report of byDate.values()) {
-    totalTasksCompleted += toNumber(report.tasksCompleted) ?? 0;
-    totalStudyHours += toNumber(report.studyTime) ?? 0;
+  for (const { latest, hours } of days.values()) {
+    totalTasksCompleted += toNumber(latest.tasksCompleted) ?? 0;
+    totalStudyHours += hours;
   }
   let streakDays = 0;
   let key = todayKey;
-  while (key && (byDate.get(key)?.studyTime ?? 0) > 0) {
+  while (key && (days.get(key)?.hours ?? 0) > 0) {
     streakDays++;
     key = shiftStudyDate(key, -1);
   }
 
-  const latestReport = [...reports].sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt))[0] ?? null;
   const last = latestReport?.date;
   const base = last && parseStudyDate(last)
     ? last
