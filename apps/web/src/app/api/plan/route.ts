@@ -8,6 +8,7 @@
 
 import type { NextRequest} from "next/server";
 import { NextResponse } from "next/server";
+import { checkAiRateLimit } from "@/lib/rateLimit";
 import { requireAuth } from "@/lib/authServer";
 import { isServiceError, requestIdOf } from "@/lib/apiRouteHelpers";
 import { generatePlan } from "@/features/goal/plan/server/generatePlan";
@@ -17,6 +18,9 @@ export async function POST(req: NextRequest) {
 
   const auth = await requireAuth(req);
   if (!auth) return NextResponse.json({ error: "unauthorized", requestId }, { status: 401 });
+
+  const limited = checkAiRateLimit("plan", auth.userId, requestId);
+  if (limited) return limited;
 
   const body = await req.json().catch(() => ({}));
   const res = await generatePlan({ requestId, userId: auth.userId, body });
