@@ -1,48 +1,15 @@
 'use client';
 
-import { daysBetween, getPlanWindow, parseStudyDate, shiftStudyDate, studyDate } from "@/lib/studyDate";
-import { useState, useEffect, useMemo } from 'react';
+import { parseStudyDate, studyDate } from "@/lib/studyDate";
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { ChevronLeft, Sparkles, Calendar, Check, Edit2 } from 'lucide-react';
+import { ChevronLeft, Sparkles, Calendar, Check } from 'lucide-react';
 import { getAuthHeaders } from '@/lib/authClient';
-
-type Certification = {
-  code: string;
-  name: string;
-  provider: string;
-  defaultWeeklyHours?: number;
-  defaultWeeks?: number;
-  examGuide?: unknown;
-};
-
-type CertificationApiItem = {
-  code?: unknown;
-  name?: unknown;
-  provider?: unknown;
-  defaultWeeklyHours?: unknown;
-  defaultWeeks?: unknown;
-  examGuide?: unknown;
-};
-
-type ValidCertificationApiItem = CertificationApiItem & {
-  code: string;
-  name: string;
-  provider: string;
-};
-
-function isCertificationApiItem(value: unknown): value is CertificationApiItem {
-  return Boolean(value && typeof value === 'object');
-}
-
-type DayPlan = {
-  dayIndex: number;
-  date: string; // 'YYYY-MM-DD'
-  theme: string;
-  topics: string[];
-};
+import { DayPlanEditor } from './DayPlanEditor';
+import { useCertifications } from './useCertifications';
+import { buildFallbackPlan, calcWeeksUntilExam, normalizePlanItems, type ApiPlanItem, type DayPlan } from './planItems';
 
 type StudyGoal = {
   certCode?: string;
@@ -55,79 +22,13 @@ type ExistingGoal = StudyGoal & {
   certCode: string | null;
 };
 
-function formatJP(dateStr: string): string {
-  const d = parseStudyDate(dateStr);
-  if (!d) return dateStr;
-  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
-}
-
-function calcWeeksUntilExam(examDateStr: string): number | null {
-  const days = daysBetween(studyDate(), examDateStr);
-  return days === null ? null : Math.max(0, Math.ceil(days / 7));
-}
-
-type ApiPlanItem = {
-  date?: string;
-  theme?: string;
-  tasks?: string[];
-  topics?: string[];
-};
-
-function normalizePlanItems(items: ApiPlanItem[]): DayPlan[] {
-  const today = studyDate();
-
-  return items.map((item, index) => {
-    const rawTopics = Array.isArray(item.tasks)
-      ? item.tasks
-      : Array.isArray(item.topics)
-        ? item.topics
-        : [];
-    const topics = rawTopics.map((t) => String(t)).filter(Boolean);
-
-    const date = item.date
-      ? item.date
-      : shiftStudyDate(today, index);
-
-    return {
-      dayIndex: index + 1,
-      date,
-      theme: typeof item.theme === 'string' ? item.theme : '',
-      topics,
-    };
-  });
-}
-
-/**
- * APIが死んだ時の超雑フォールバック（weeklyTemplate依存を消す）
- */
-function buildFallbackPlan(examDate: string): DayPlan[] {
-  const window = getPlanWindow(examDate);
-  if (!window) return [];
-  const { startDate, totalDays } = window;
-
-  const baseTopics = ['試験範囲を確認', '公式Doc/教材を読む', '手を動かす', '問題演習', '復習'];
-
-  return Array.from({ length: totalDays }).map((_, i) => {
-    const dateStr = shiftStudyDate(startDate, i);
-    const isLast = i === totalDays - 1;
-
-    return {
-      dayIndex: i + 1,
-      date: dateStr,
-      theme: isLast ? '総復習・仕上げ' : '学習/演習',
-      topics: isLast ? ['模試', '弱点の総復習'] : baseTopics,
-    };
-  });
-}
-
 export default function GoalSetting() {
   const [step, setStep] = useState(1);
 
   const [selectedCertCode, setSelectedCertCode] = useState<string>('other');
   const [customCertName, setCustomCertName] = useState('');
 
-  const [certifications, setCertifications] = useState<Certification[]>([]);
-  const [isLoadingCertifications, setIsLoadingCertifications] = useState(false);
+  const { availableCertifications, groupedCertifications, isLoadingCertifications } = useCertifications();
 
   const [examDate, setExamDate] = useState(studyDate());
   const [weeklyHours, setWeeklyHours] = useState<string>('');
@@ -136,7 +37,6 @@ export default function GoalSetting() {
   const [plan, setPlan] = useState<DayPlan[]>([]);
   const [usingFallback, setUsingFallback] = useState(false);
   const [showPlan, setShowPlan] = useState(false);
-  const [editingDayIndex, setEditingDayIndex] = useState<number | null>(null);
 
   const [existingGoal, setExistingGoal] = useState<ExistingGoal | null>(null);
   const [existingGoalPlan, setExistingGoalPlan] = useState<DayPlan[] | null>(null);
@@ -148,31 +48,6 @@ export default function GoalSetting() {
   const [isSaving, setIsSaving] = useState(false);
   const [planMode, setPlanMode] = useState<'new' | 'edit'>('edit');
   const shouldResetReports = Boolean(existingGoal) && planMode === 'new';
-
-  // ✅ DBの資格 + 「その他」をUIで追加
-  const availableCertifications = useMemo<Certification[]>(() => {
-    const base = certifications ?? [];
-    const hasOther = base.some((c) => c.code === 'other');
-    return hasOther
-      ? base
-      : [...base, { code: 'other', name: 'その他（自由入力）', provider: 'other' }];
-  }, [certifications]);
-
-  // ✅ providerでグルーピング（AWSっぽいのはawsに）
-  const groupedCertifications = useMemo(() => {
-    const aws: Certification[] = [];
-    const others: Certification[] = [];
-
-    for (const cert of availableCertifications) {
-      if ((cert.provider ?? '').toLowerCase().includes('aws')) aws.push(cert);
-      else others.push(cert);
-    }
-
-    aws.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-    others.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-
-    return { aws, others };
-  }, [availableCertifications]);
 
   // ✅ 選択中資格（空でも落ちないように）
   const selectedCert =
@@ -219,51 +94,6 @@ export default function GoalSetting() {
       setWeeklyHours(String(cert.defaultWeeklyHours));
     }
   }, [availableCertifications, selectedCertCode]);
-
-  // ✅ 資格マスタ取得
-  useEffect(() => {
-    const loadCertifications = async () => {
-      try {
-        setIsLoadingCertifications(true);
-        const authHeaders = await getAuthHeaders();
-        const res = await fetch('/api/certifications', { headers: authHeaders });
-
-        if (!res.ok) {
-          console.error('failed to load certifications', await res.text());
-          return;
-        }
-
-        const data = (await res.json()) as { certifications?: unknown };
-        const list: unknown[] = Array.isArray(data.certifications) ? data.certifications : [];
-
-        // ✅ ここでテーブル形に寄せておく（provider欠けたら捨てる）
-        const normalized: Certification[] = list
-          .filter(
-            (c): c is ValidCertificationApiItem =>
-              isCertificationApiItem(c) &&
-              typeof c.code === 'string' &&
-              typeof c.name === 'string' &&
-              typeof c.provider === 'string',
-          )
-          .map((c) => ({
-            code: c.code,
-            name: c.name,
-            provider: c.provider,
-            defaultWeeklyHours: typeof c.defaultWeeklyHours === 'number' ? c.defaultWeeklyHours : undefined,
-            defaultWeeks: typeof c.defaultWeeks === 'number' ? c.defaultWeeks : undefined,
-            examGuide: c.examGuide,
-          }));
-
-        setCertifications(normalized);
-      } catch (error) {
-        console.error('load certifications error', error);
-      } finally {
-        setIsLoadingCertifications(false);
-      }
-    };
-
-    loadCertifications();
-  }, []);
 
   // ✅ 既存目標取得
   useEffect(() => {
@@ -483,7 +313,6 @@ export default function GoalSetting() {
       setPlanMode('edit');
       setPlan(planData && planData.length > 0 ? planData : fallbackPlan);
 
-      setEditingDayIndex(null);
       setShowPlan(true);
     } catch (error) {
       console.error('load goal for edit error', error);
@@ -491,19 +320,6 @@ export default function GoalSetting() {
     } finally {
       setIsLoadingExistingPlan(false);
     }
-  };
-
-  const handleUpdateDayTheme = (dayIndex: number, newTheme: string) => {
-    setPlan((prev) => prev.map((d) => (d.dayIndex === dayIndex ? { ...d, theme: newTheme } : d)));
-  };
-
-  const handleUpdateDayTopics = (dayIndex: number, text: string) => {
-    const topics = text
-      .split('\n')
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    setPlan((prev) => prev.map((d) => (d.dayIndex === dayIndex ? { ...d, topics } : d)));
   };
 
   return (
@@ -796,72 +612,12 @@ export default function GoalSetting() {
               </p>
             )}
 
-            <div className="space-y-3">
-              {plan.map((day) => (
-                <Card key={day.date} className="p-4">
-                  <div className="mb-3 flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="mb-1 flex items-center gap-2">
-                        <span className="text-sm text-gray-600">Day {day.dayIndex}</span>
-                        <span className="text-sm text-gray-500">{formatJP(day.date)}</span>
-                        {day.topics.length === 0 && (
-                          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">休み</span>
-                        )}
-                      </div>
-                      <h3 className="text-gray-900">{day.topics.length === 0 ? '休み' : day.theme}</h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingDayIndex(editingDayIndex === day.dayIndex ? null : day.dayIndex)}
-                      className="p-1 text-blue-600"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  {editingDayIndex === day.dayIndex ? (
-                    <div className="space-y-2">
-                      <Label>テーマを編集</Label>
-                      <input
-                        type="text"
-                        defaultValue={day.theme}
-                        onBlur={(e) => handleUpdateDayTheme(day.dayIndex, e.target.value)}
-                        className="w-full rounded-lg border border-gray-300 p-2"
-                      />
-                      <Label>学習内容（1行1トピック）</Label>
-                      <Textarea
-                        defaultValue={day.topics.join('\n')}
-                        rows={3}
-                        className="w-full"
-                        onBlur={(e) => handleUpdateDayTopics(day.dayIndex, e.target.value)}
-                      />
-                      <Button
-                        type="button"
-                        onClick={() => setEditingDayIndex(null)}
-                        className="w-full bg-blue-600 text-white hover:bg-blue-700"
-                      >
-                        編集を終了
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      {day.topics.length > 0 ? (
-                        <ul className="space-y-1">
-                          {day.topics.map((topic, idx) => (
-                            <li key={idx} className="flex items-start gap-2 text-sm text-gray-700">
-                              <div className="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-blue-600" />
-                              <span>{topic}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-sm text-gray-500">休みの日として設定されています。</p>
-                      )}
-                    </>
-                  )}
-                </Card>
-              ))}
-            </div>
+            <DayPlanEditor
+              plan={plan}
+              onChange={(index, changes) => {
+                setPlan(prev => prev.map(day => day.dayIndex === index ? { ...day, ...changes } : day));
+              }}
+            />
 
             {existingGoal && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
