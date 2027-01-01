@@ -1,10 +1,14 @@
 # QUALog｜資格学習の計画と記録
 
-資格試験までの学習計画を作り、日々の実績を記録する個人開発アプリです。予定どおり進まない日には、未完了のタスクを翌日に移せます。
+[![QUALog CI](https://github.com/m150t/qualification-acquisition-app/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m150t/qualification-acquisition-app/actions/workflows/ci.yml)
+
+資格試験の勉強で、予定どおりに進まなかった翌日に何から再開するか。QUALog は、この判断を助けるために作った個人開発の Web アプリです。試験日から日別の計画を作り、勉強できなかった日は「今日は休む」から未完了のタスクを翌日に移せます。
+
+このリポジトリには、サービス終了にあたって整理した実装・AWS 構成・テスト・設計判断を残しています。終了時の改修も含むため、運用当時の構成と現在のコードには違いがあります。
 
 **Next.js App Router · TypeScript · Tailwind CSS · Amplify Gen 2 · Cognito · DynamoDB · OpenAI API**
 
-[構成図と AWS 運用記録](infra/qualog/README.md)　·　[開発の振り返り](docs/lessons.md)　·　[認証サンプル](examples/cognito/README.md)
+[構成図と AWS 運用記録](infra/qualog/README.md)　·　[開発からサービス終了までの振り返り](docs/lessons.md)　·　[認証サンプル](examples/cognito/README.md)
 
 ## 学習の流れ
 
@@ -29,6 +33,43 @@
 </td></tr>
 </table>
 
+## 設計で工夫したこと
+
+### AI の応答を待たずに学習記録を残す
+
+日報の保存と AI コメントの生成を分けました。同じ日に別の記録を保存しても、遅れて届いたコメントは最初の保存時刻をキーにして元の日報へ反映します。[画面の処理](apps/web/src/features/reports/DailyReport.tsx) と [保存先を確かめるテスト](tests/report-pages.mjs) を合わせて読めます。
+
+```mermaid
+sequenceDiagram
+    participant U as 日報画面
+    participant R as 日報API
+    participant A as フィードバックAPI
+    U->>R: 学習日、時間、タスク、メモを保存
+    R-->>U: 保存時刻を返す
+    U->>A: 保存した内容でコメントを依頼
+    alt 生成成功
+        A-->>U: コメント
+        U->>R: 学習日と保存時刻を指定して更新
+    else 生成失敗
+        U->>U: エラーを表示し、保存済みの日報を残す
+    end
+```
+
+### 長期の計画でも生成量を抑える
+
+366日分を一度に書き出す方式から、AI が最大14段階のテーマと課題を作り、アプリが日付を割り当てる方式に変更しました。長い段階では課題を繰り返します。日ごとの細かな調整はユーザーが行えます。
+
+[段階を日別に展開する処理](apps/web/src/features/goal/plan/server/normalize.ts) · [不完全な回答のテスト](tests/plan-generation.mjs) · [標準計画の画面例](docs/screenshots/plan-390.png)
+
+### 運用後に見直した点
+
+|当初の課題|現在の実装|確認方法|
+|---|---|---|
+|DynamoDB の一括削除で未処理分が残り得た|未処理分のみ再送し、上限到達時はエラーを返す|[部分失敗のテスト](tests/batch-delete.mjs)|
+|API に ID トークンも渡せた|認証をアクセストークンに統一し、公開鍵更新にも対応|[認証テスト](tests/auth-server.mjs)|
+|学習計画生成の呼び出し上限がなかった|認証後、生成前にユーザー別の上限を確認|[API の境界値テスト](tests/ai-rate-limit.mjs)|
+|日報の集計が画面に埋め込まれていた|集計処理を分離し、日付境界を単独でテスト可能にした|[集計テスト](tests/study-views.mjs)|
+
 ## 実装を読む
 
 |設計上の問い|実装と判断|
@@ -38,6 +79,10 @@
 |学習記録をどう残すか|[日報の保存](apps/web/src/features/reports/server/repo.ts) は利用者 ID と「学習日＋保存時刻」で同じ日の複数記録を区別します。|
 |外部サービスが遅いときはどうするか|[AI 呼び出し](apps/web/src/lib/ai/timeout.ts) では待機時間を制限し、[一括削除](apps/web/src/lib/batchDelete.ts) では DynamoDB が返した未処理分だけを再送します。|
 |誰にリマインダーを送るか|[通知 Lambda](amplify/functions/send-study-reminders/handler.ts) は購読先があり、当日の予定がある人を対象にします。学習時間か完了件数が正、または完了タスクがあれば通知を省きます。|
+
+## 次の開発に持ち出すルール
+
+[開発規約](docs/development.md) に、今回の改修から得た判断基準をまとめました。例えば同じ日に2回保存できる機能では、時間のように足す値と、完了チェックのように最新の状態を採用する値を実装前に区別します。[AGENTS.md](AGENTS.md) と [PR テンプレート](.github/pull_request_template.md) からも、変更に関係する項目を確認できます。
 
 ## 自動チェックとローカル検証
 
