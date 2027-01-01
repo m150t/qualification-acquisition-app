@@ -33,7 +33,7 @@
 
 |設計上の問い|実装と判断|
 |---|---|
-|誰のデータを更新するか|[認証処理](apps/web/src/lib/authServer.ts) で Cognito の署名とクレームを検証し、[目標 API](apps/web/src/app/api/goals/route.ts) で本人の ID を渡します。|
+|誰のデータを更新するか|[認証処理](apps/web/src/lib/authServer.ts) で Cognito アクセストークンの署名・発行元・クライアント ID・有効期限を検証し、[目標 API](apps/web/src/app/api/goals/route.ts) で本人の ID を渡します。|
 |「今日」をどう揃えるか|[日付処理](apps/web/src/lib/studyDate.ts) が日本時間で学習日を決めます。日付の加減算は端末の夏時間に依存しません。|
 |学習記録をどう残すか|[日報の保存](apps/web/src/features/reports/server/repo.ts) は利用者 ID と「学習日＋保存時刻」で同じ日の複数記録を区別します。|
 |外部サービスが遅いときはどうするか|[AI 呼び出し](apps/web/src/lib/ai/timeout.ts) では待機時間を制限し、[一括削除](apps/web/src/lib/batchDelete.ts) では DynamoDB が返した未処理分だけを再送します。|
@@ -54,6 +54,7 @@ npm run build:web
 ## 開発環境に接続する
 
 1. 開発用の Cognito 設定を含む `apps/web/amplify_outputs.json` を用意します。このファイルは Git の追跡対象です。既存の接続先が使えるとは限りません。差し替えた設定を誤って公開しないよう、コミット前に差分を確認してください。
+   API にはアクセストークンを Bearer 形式で送ります。ID トークンのみを送る旧クライアントは 401 になるため、フロントと API を一緒に更新してください。
 2. 利用する機能に合わせてサーバーの環境変数を設定します。秘密値はリポジトリに含めません。
 3. `npm run dev:web` で起動し、[ローカルのログイン画面](http://localhost:3000/login) を開きます。
 

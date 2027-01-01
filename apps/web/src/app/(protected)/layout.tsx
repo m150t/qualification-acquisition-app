@@ -16,7 +16,7 @@ export default function ProtectedLayout({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const session = await fetchAuthSession();
-        const token = session.tokens?.idToken?.toString();
+        const token = session.tokens?.accessToken?.toString();
         if (!token) {
           router.replace("/login");
           return;

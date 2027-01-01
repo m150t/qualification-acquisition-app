@@ -23,8 +23,7 @@ type JwtPayload = {
   sub: string;
 
   // Cognito
-  aud?: string; // mainly id token
-  client_id?: string; // mainly access token
+  client_id?: string;
   iss?: string;
   exp?: number;
   token_use?: "id" | "access";
@@ -37,7 +36,7 @@ export type AuthResult = {
   userId: string;
   username?: string;
   email?: string;
-  tokenUse?: "id" | "access";
+  tokenUse: "access";
 };
 
 type JwksCache = {
@@ -54,27 +53,40 @@ function base64UrlDecode(input: string): Buffer {
   return Buffer.from(padded, "base64");
 }
 
-async function loadJwks(): Promise<Jwk[]> {
+// 未知の kid が続いても、同一プロセスからの取得頻度を制限する。
+const REFRESH_INTERVAL_MS = 10_000;
+let nextRefreshAt = 0;
+let pending: Promise<Jwk[]> | undefined;
+
+async function refreshJwks(): Promise<Jwk[]> {
+  const res = await fetch(JWKS_URL, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) throw new Error("failed to fetch jwks");
+  const data = (await res.json()) as { keys?: Jwk[] };
+  const keys = Array.isArray(data.keys) ? data.keys.filter(key =>
+    key?.kty === "RSA" && typeof key.kid === "string" &&
+    typeof key.n === "string" && typeof key.e === "string" &&
+    (key.alg === undefined || key.alg === "RS256") &&
+    (key.use === undefined || key.use === "sig")
+  ) : [];
+  if (!keys.length) throw new Error("invalid jwks");
+  jwksCache = { keys, fetchedAt: Date.now() };
+  return keys;
+}
+
+async function loadJwks(kid: string): Promise<Jwk[]> {
   const now = Date.now();
-
-  // 有効キャッシュがあればそれを使う
-  if (jwksCache && now - jwksCache.fetchedAt < JWKS_TTL_MS) {
-    return jwksCache.keys;
-  }
-
-  // 更新しに行く。失敗したら古いキャッシュがあればそれで耐える
-  try {
-    const res = await fetch(JWKS_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(`failed to fetch jwks: ${res.status}`);
-
-    const data = (await res.json()) as { keys?: Jwk[] };
-    const keys = Array.isArray(data.keys) ? data.keys : [];
-    jwksCache = { keys, fetchedAt: now };
-    return keys;
-  } catch (e) {
-    if (jwksCache?.keys?.length) return jwksCache.keys;
-    throw e;
-  }
+  // 更新中でも有効な既知の鍵は利用し、期限切れの鍵には戻さない。
+  if (jwksCache && now - jwksCache.fetchedAt < JWKS_TTL_MS &&
+      jwksCache.keys.some(key => key.kid === kid)) return jwksCache.keys;
+  if (pending) return pending;
+  if (now < nextRefreshAt) throw new Error("jwks refresh limited");
+  nextRefreshAt = now + REFRESH_INTERVAL_MS;
+  pending = refreshJwks().finally(() => { pending = undefined; });
+  return pending;
 }
 
 function assertBasicClaims(payload: JwtPayload) {
@@ -83,19 +95,9 @@ function assertBasicClaims(payload: JwtPayload) {
   if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) throw new Error("invalid expiry");
   if (Date.now() >= payload.exp * 1000) throw new Error("token expired");
 
-  // token_use は必須（Cognitoの仕様上ある）
-  if (payload.token_use !== "id" && payload.token_use !== "access") {
-    throw new Error("invalid token use");
-  }
-
-  // audience / client_id 検証
-  // - id token: aud が clientId
-  // - access token: client_id が clientId
-  if (payload.token_use === "id") {
-    if (payload.aud !== CLIENT_ID) throw new Error("invalid audience");
-  } else {
-    if (payload.client_id !== CLIENT_ID) throw new Error("invalid client_id");
-  }
+  // API は対象アプリ向けに発行されたアクセストークンだけを受け付ける。
+  if (payload.token_use !== "access") throw new Error("invalid token use");
+  if (payload.client_id !== CLIENT_ID) throw new Error("invalid client_id");
 }
 
 async function verifyJwt(token: string): Promise<JwtPayload> {
@@ -115,7 +117,7 @@ async function verifyJwt(token: string): Promise<JwtPayload> {
 
   assertBasicClaims(payload);
 
-  const jwks = await loadJwks();
+  const jwks = await loadJwks(header.kid);
   const key = jwks.find((k) => k.kid === header.kid);
   if (!key) throw new Error("key not found");
 
@@ -129,6 +131,8 @@ async function verifyJwt(token: string): Promise<JwtPayload> {
   const ok = verifier.verify(publicKey, signature);
   if (!ok) throw new Error("invalid signature");
 
+  // 公開鍵の取得中に期限を過ぎた場合も拒否する。
+  assertBasicClaims(payload);
   return payload;
 }
 
@@ -144,7 +148,7 @@ export async function requireAuth(req: NextRequest): Promise<AuthResult | null> 
       userId: payload.sub,
       username: payload["cognito:username"],
       email: payload.email,
-      tokenUse: payload.token_use,
+      tokenUse: "access",
     };
   } catch {
     return null;
