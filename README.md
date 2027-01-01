@@ -1,35 +1,72 @@
 # QUALog｜資格学習の計画と記録
 
-学習目標を決め、日々のタスクと実績を記録し、レポートで振り返る Next.js アプリです。予定が残っている日に Web Push で記録を促し、3日続けて未実施なら計画の見直しを提案します。
+資格試験までの学習計画を作り、日々の実績を記録する個人開発アプリです。予定どおり進まない日には、未完了のタスクを翌日に移せます。
+
+**Next.js App Router · TypeScript · Tailwind CSS · Amplify Gen 2 · Cognito · DynamoDB · OpenAI API**
+
+[構成図と AWS 運用記録](infra/qualog/README.md)　·　[開発の振り返り](docs/lessons.md)　·　[認証サンプル](examples/cognito/README.md)
+
+## 学習の流れ
+
+<table>
+<tr><td width="260"><img src="docs/images/goal-save.png" width="245" alt="目標と日ごとの学習計画、上書き前の日報削除警告"></td>
+<td valign="top">
+
+### 1. 試験日から計画を作る
+
+資格名、試験日、週の学習時間を入力します。AI が計画を返せないときは、端末側で編集可能な代替案を作ります。
+
+### 2. 日報を残す
+
+当日のタスクと学習時間を記録します。日報を先に保存し、その後に AI コメントを取得するため、コメント生成に失敗しても記録が残ります。
+
+### 3. 計画を見直す
+
+通知を有効にすると、毎日20時（日本時間）に予定と実績を確認します。今日を含む3日間すべてに予定があり、いずれも未実施なら計画の見直しを提案します。
+
+画面例はテスト用データです。既存計画の編集では日報を保持し、新規計画で上書きするときは削除前に確認します。
+
+</td></tr>
+</table>
 
 ## 実装を読む
 
-|機能|コードと設計上のポイント|
+|設計上の問い|実装と判断|
 |---|---|
-|メール認証|[Cognito の設定](amplify/auth/resource.ts) と [API の認証処理](apps/web/src/lib/authServer.ts)。署名を検証したトークンから利用者を特定します。|
-|目標管理|[Route Handler](apps/web/src/app/api/goals/route.ts) が認証と HTTP 応答を担当し、[サービス層](apps/web/src/features/goal/server/service.ts) に処理を渡します。|
-|学習リマインダー|[スケジュール](amplify/functions/send-study-reminders/resource.ts) と [配信処理](amplify/functions/send-study-reminders/handler.ts)。日付判定を日本時間に合わせ、失効した購読を除外します。|
-|AWS 構成|[構成図と運用メモ](infra/qualog/README.md)・[取得したリソースの集計](infra/qualog/inventory.md)・[テーブル設計](infra/qualog/tables.yaml)|
+|誰のデータを更新するか|[認証処理](apps/web/src/lib/authServer.ts) で Cognito の署名とクレームを検証し、[目標 API](apps/web/src/app/api/goals/route.ts) で本人の ID を渡します。|
+|「今日」をどう揃えるか|[日付処理](apps/web/src/lib/studyDate.ts) が日本時間で学習日を決めます。日付の加減算は端末の夏時間に依存しません。|
+|学習記録をどう残すか|[日報の保存](apps/web/src/features/reports/server/repo.ts) は利用者 ID と「学習日＋保存時刻」で同じ日の複数記録を区別します。|
+|外部サービスが遅いときはどうするか|[AI 呼び出し](apps/web/src/lib/ai/timeout.ts) では待機時間を制限し、[一括削除](apps/web/src/lib/batchDelete.ts) では DynamoDB が返した未処理分だけを再送します。|
+|誰にリマインダーを送るか|[通知 Lambda](amplify/functions/send-study-reminders/handler.ts) は購読先があり、当日の予定がある人を対象にします。学習時間か完了件数が正、または完了タスクがあれば通知を省きます。|
 
-## 開発環境
+## ローカルで検証する
 
-Next.js App Router、TypeScript、Tailwind CSS、Amplify Gen 2、Cognito、DynamoDB を使用します。開発用の AWS 環境で生成した `amplify_outputs.json` を `apps/web/` に置きます。生成設定や秘密値はコミットしないでください。認証だけのサンプル用スタックでは本体の全機能は動作しません。
-
-リポジトリのルートで依存関係をインストールし、下記の通知設定や利用する機能の環境変数を確認してから起動します。
+Node.js 24 と npm を使い、リポジトリのルートで実行します。テストはモックとテスト鍵を利用します。AWS リソースの作成や OpenAI の実キーは不要です。
 
 ```sh
 npm ci
-npm run dev:web
+node --test tests/*.mjs apps/web/tests/*.mjs
+npm run lint
+npm run typecheck
+npm run build:web
 ```
 
-検証にはルートで `npm run lint`、`npm run typecheck`、`npm run build:web` を使用します。
+## 開発環境に接続する
 
-## PWA / Web Push の設定
+1. 開発用の Cognito 設定を含む `apps/web/amplify_outputs.json` を用意します。このファイルは Git の追跡対象です。既存の接続先が使えるとは限りません。差し替えた設定を誤って公開しないよう、コミット前に差分を確認してください。
+2. 利用する機能に合わせてサーバーの環境変数を設定します。秘密値はリポジトリに含めません。
+3. `npm run dev:web` で起動し、[ローカルのログイン画面](http://localhost:3000/login) を開きます。
 
-Web Push のリマインド通知は、`Asia/Tokyo` タイムゾーンの毎日20時に実行されます。デプロイ前に以下を設定してください。
+|用途|設定|
+|---|---|
+|データ保存|既定リージョンは ap-northeast-1。DDB_REGION で変更できます。Web サーバーは明示的な認証情報を省くと AWS SDK の既定の認証情報を使います。接続先と権限を確認してください。|
+|テーブル名|DDB_GOALS_TABLE、DDB_REPORTS_TABLE、DDB_CERTIFICATIONS_TABLE、DDB_CUSTOM_CERTIFICATIONS_TABLE。既定値は順に StudyGoals、StudyReports、Certifications、CustomCertifications です。|
+|AI|OPENAI_API_KEY はサーバー専用。PLAN_API_TIMEOUT_MS は既定30秒、FEEDBACK_API_TIMEOUT_MS は既定8秒。設定値の単位はミリ秒です。|
+|Web Push|Web の VAPID_PUBLIC_KEY と Lambda 側の公開鍵を一致させます。購読情報は StudyGoals の pushSubscriptions 属性に保存します。|
 
-1. P-256形式のVAPIDキーペアを生成します。URLセーフBase64形式の公開鍵をAmplifyシークレットの`VAPID_PUBLIC_KEY`に、32バイトのURLセーフBase64形式の秘密鍵を`VAPID_PRIVATE_KEY`に保存します。
-2. 認証済みクライアントが`/api/push-subscriptions`から公開鍵を取得できるよう、サーバーの実行時環境変数`VAPID_PUBLIC_KEY`にも同じ公開鍵を設定します。
-3. `StudyGoals`と`StudyReports`へのアクセスに使用する既存のAmplifyシークレット`DDB_ACCESS_KEY_ID`と`DDB_SECRET_ACCESS_KEY`を設定します。デプロイ先のテーブル名やリージョンが初期値と異なる場合は、`DDB_GOALS_TABLE`、`DDB_REPORTS_TABLE`、`DDB_REGION`を上書きします。
+[通知関数の定義](amplify/functions/send-study-reminders/resource.ts) は Amplify シークレットとして VAPID_PUBLIC_KEY、VAPID_PRIVATE_KEY、DDB_ACCESS_KEY_ID、DDB_SECRET_ACCESS_KEY を参照します。VAPID には P-256 の鍵ペアを使い、公開鍵と32バイトの秘密鍵を URL セーフな Base64 で設定します。再利用時は連絡先、リージョン、テーブル名を確認し、DynamoDB へのアクセスには実行ロールへの移行を検討してください。
 
-Push購読情報は既存の`StudyGoals`アイテムの`pushSubscriptions`属性に保存するため、破壊的なテーブル移行は不要です。日報の学習時間が1以上、完了タスク数が1以上、またはいずれかのタスク状態が完了の場合、その日は実施済みと判定します。今日を含む直近3日間のすべてに予定タスクがあり、いずれも未実施の場合は、通常のリマインドではなく計画の見直しを促す通知を送信します。
+## 次のプロジェクトに持ち出すもの
+
+- [インフラ定義](infra/qualog/README.md) には取得時の構成記録と新規環境向け CloudFormation があります。既存データ、配布物、本体の全機能は復元されません。
+- [Next.js と Cognito のサンプル](examples/cognito/README.md) は本体から独立しています。メール認証と保護 API の確認だけならここから始められます。
