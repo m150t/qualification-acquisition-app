@@ -36,12 +36,14 @@ export function buildPlanPrompt(req: GeneratePlanRequest, examGuide: ExamGuide |
   const w = getPlanWindow(req.goal.examDate);
   if (!w) return null;
 
+  // 日付はサーバーで割り当て、長期計画でも出力量を一定範囲に収める。
+  const stages = Math.min(w.totalDays, 14);
   const guideSection = formatExamGuide(examGuide);
 
   // system: キャラ/制約（固定）
   const system = [
     "あなたは資格学習のコーチです。",
-    "ユーザーの試験日から逆算して、現実的な日次学習計画を作成してください。",
+    "ユーザーの試験日から逆算して、現実的な段階別学習計画を作成してください。",
     "出力は必ず日本語。",
     "出力は必ず JSON のみ（余計な文章は禁止）。",
   ].join("\n");
@@ -56,7 +58,8 @@ export function buildPlanPrompt(req: GeneratePlanRequest, examGuide: ExamGuide |
 ${guideSection}
 
 上記をもとに、試験日までの学習計画を立ててください。
-必ず ${w.startDate} から ${w.endDate} までの連続した日付を ${w.totalDays} 日分すべて含めてください。
+期間を順に ${stages} 段階に等分し、各段階に異なるテーマ（30字以内）と具体的な課題（各40字以内）を1〜3個指定してください。
+各段階は約 ${Math.ceil(w.totalDays / stages)} 日です。複数日の場合、課題は1日1個ずつ順番に繰り返すため、問題や単元を変えて反復できる内容にしてください。最後は仕上げに使います。
 `.trim();
 
   // schema: response_format をここに閉じ込める（generatePlan側に散らさない）
@@ -71,16 +74,15 @@ ${guideSection}
         properties: {
           plan: {
             type: "array",
-            minItems: w.totalDays,
-            maxItems: w.totalDays,
+            minItems: stages,
+            maxItems: stages,
             items: {
               type: "object",
               additionalProperties: false,
-              required: ["date", "theme", "tasks"],
+              required: ["theme", "tasks"],
               properties: {
-                date: { type: "string" },
                 theme: { type: "string" },
-                tasks: { type: "array", items: { type: "string" }, maxItems: 3 },
+                tasks: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
               },
             },
           },
@@ -92,6 +94,7 @@ ${guideSection}
 
   return {
     window: w,
+    stages,
     messages: { system, user },
     responseFormat,
   };

@@ -12,10 +12,10 @@ import { createOpenAiClient } from "@/lib/ai/client";
 import { isAbortError, resolveTimeoutMs, withTimeout } from "@/lib/ai/timeout";
 
 const OPENAI_MODEL = "gpt-4.1-mini";
-const OPENAI_MAX_TOKENS = 1200;
+const OPENAI_MAX_TOKENS = 3072;
 
 export type ServiceError = { status: number; error: string };
-type Ok = { plan: PlanDay[]; warning?: string };
+type Ok = { plan: PlanDay[] };
 
 export async function generatePlan(params: {
   requestId: string;
@@ -77,18 +77,19 @@ export async function generatePlan(params: {
     );
 
     const text = String(completion.choices?.[0]?.message?.content ?? "").trim();
-    const parsedPlan = parsePlanFromTextResult(text);
-    const plan = parsedPlan.plan;
+    const plan = completion.choices[0]?.finish_reason === "stop"
+      ? parsePlanFromTextResult(text, built.window, built.stages)
+      : null;
 
-    if (parsedPlan.validationError) {
+    if (!plan) {
       log("warn", "plan response validation failed", {
         requestId,
         userIdHash: hash8(userId),
-        error: parsedPlan.validationError,
         responseLength: text.length,
         model: completion.model,
         finishReason: completion.choices?.[0]?.finish_reason,
       });
+      return { status: 502, error: "学習計画の生成結果が不完全です" };
     }
 
     log("info", "plan generate success", {
@@ -103,7 +104,6 @@ export async function generatePlan(params: {
 
     return { plan };
   } catch (e: unknown) {
-    // timeout（Abort）は warning で返す：UX優先
     if (isAbortError(e)) {
       log("warn", "plan generate timeout", {
         requestId,
@@ -111,7 +111,7 @@ export async function generatePlan(params: {
         timeoutMs,
         elapsedMs: Date.now() - startedAt,
       });
-      return { plan: [], warning: "計画の生成がタイムアウトしました。しばらくしてから再試行してください。" };
+      return { status: 504, error: "計画の生成がタイムアウトしました。しばらくしてから再試行してください。" };
     }
 
     log("error", "plan generate failed", {

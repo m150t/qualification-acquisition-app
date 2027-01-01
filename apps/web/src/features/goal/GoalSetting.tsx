@@ -134,6 +134,7 @@ export default function GoalSetting() {
   const [weeksUntilExam, setWeeksUntilExam] = useState<number | null>(null);
 
   const [plan, setPlan] = useState<DayPlan[]>([]);
+  const [usingFallback, setUsingFallback] = useState(false);
   const [showPlan, setShowPlan] = useState(false);
   const [editingDayIndex, setEditingDayIndex] = useState<number | null>(null);
 
@@ -339,7 +340,7 @@ export default function GoalSetting() {
       });
 
       if (!res.ok) {
-        console.error('plan generation failed', await res.text());
+        console.error('plan generation failed', res.status);
       } else {
         const data = await res.json();
         if (Array.isArray(data.plan)) {
@@ -353,6 +354,7 @@ export default function GoalSetting() {
       setIsGeneratingPlan(false);
     }
 
+    setUsingFallback(!generatedPlan);
     if (!generatedPlan) generatedPlan = buildFallbackPlan(examDate);
 
     if (!generatedPlan || generatedPlan.length === 0) {
@@ -477,6 +479,7 @@ export default function GoalSetting() {
       setWeeksUntilExam(calcWeeksUntilExam(goalData.examDate));
 
       const fallbackPlan = buildFallbackPlan(goalData.examDate);
+      setUsingFallback(!planData?.length);
       setPlanMode('edit');
       setPlan(planData && planData.length > 0 ? planData : fallbackPlan);
 
@@ -786,6 +789,12 @@ export default function GoalSetting() {
                 </div>
               </div>
             </Card>
+
+            {usingFallback && (
+              <p role="status" className="rounded-lg bg-amber-50 p-4 text-sm text-amber-950">
+                標準の学習計画を表示しています。資格に合わせて内容を編集してから保存してください。
+              </p>
+            )}
 
             <div className="space-y-3">
               {plan.map((day) => (
