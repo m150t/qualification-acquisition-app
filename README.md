@@ -39,16 +39,28 @@
 |外部サービスが遅いときはどうするか|[AI 呼び出し](apps/web/src/lib/ai/timeout.ts) では待機時間を制限し、[一括削除](apps/web/src/lib/batchDelete.ts) では DynamoDB が返した未処理分だけを再送します。|
 |誰にリマインダーを送るか|[通知 Lambda](amplify/functions/send-study-reminders/handler.ts) は購読先があり、当日の予定がある人を対象にします。学習時間か完了件数が正、または完了タスクがあれば通知を省きます。|
 
-## ローカルで検証する
+## 自動チェックとローカル検証
+
+[QUALog CI](.github/workflows/ci.yml) はプルリクエストと main への push で次の2つのジョブを実行します。結果は PR の Checks から確認できます。
+
+- **web** で Web の lint・型チェック、ルートと Web のテスト、Next.js の本番ビルドを実行します。
+- **cloudformation** で `infra/qualog/*.yaml` を静的に検査します。AWS へのデプロイや実環境での権限確認は行いません。
 
 Node.js 24 と npm を使い、リポジトリのルートで実行します。テストはモックとテスト鍵を利用します。AWS リソースの作成や OpenAI の実キーは不要です。
 
 ```sh
-npm ci
-node --test tests/*.mjs apps/web/tests/*.mjs
+npm ci --workspace apps/web --no-audit --no-fund
 npm run lint
 npm run typecheck
+node --test tests/*.mjs apps/web/tests/*.mjs
 npm run build:web
+```
+
+CloudFormation は Python 3.12 の仮想環境で検証できます。
+
+```sh
+python -m pip install cfn-lint==1.64.0
+cfn-lint infra/qualog/*.yaml
 ```
 
 ## 開発環境に接続する
