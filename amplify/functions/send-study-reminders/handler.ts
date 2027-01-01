@@ -25,10 +25,6 @@ type Report = {
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({
   region: process.env.DDB_REGION,
-  credentials: process.env.DDB_ACCESS_KEY_ID && process.env.DDB_SECRET_ACCESS_KEY ? {
-    accessKeyId: process.env.DDB_ACCESS_KEY_ID,
-    secretAccessKey: process.env.DDB_SECRET_ACCESS_KEY,
-  } : undefined,
 }));
 const goalsTable = process.env.DDB_GOALS_TABLE ?? "StudyGoals";
 const reportsTable = process.env.DDB_REPORTS_TABLE ?? "StudyReports";
