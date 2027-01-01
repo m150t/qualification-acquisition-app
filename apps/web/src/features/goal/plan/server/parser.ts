@@ -1,56 +1,20 @@
-import { sanitizePlan } from "./normalize";
+import { expandStages } from "./normalize";
 import type { PlanDay } from "./types";
 import { PlanResponseSchema } from "./validators";
 
-export type PlanParseResult = {
-  plan: PlanDay[];
-  validationError?: string;
-};
-
-function validatePlanPayload(payload: unknown): PlanParseResult {
-  const parsed = PlanResponseSchema.safeParse(payload);
-
-  if (parsed.success) {
-    return { plan: sanitizePlan(parsed.data) };
-  }
-
-  return {
-    plan: [],
-    validationError: parsed.error.issues
-      .map((issue) => issue.path.join(".") || issue.message)
-      .join(", "),
-  };
-}
-
-function extractPlanPayload(payload: unknown): PlanParseResult {
-  if (Array.isArray(payload)) return validatePlanPayload(payload);
-  if (payload && typeof payload === "object" && "plan" in payload) {
-    return validatePlanPayload((payload as { plan?: unknown }).plan);
-  }
-  return { plan: [] };
-}
-
-export function parsePlanFromTextResult(text: string): PlanParseResult {
-  const t = String(text ?? "").trim();
-  if (!t) return { plan: [] };
-
-  // 1) まず JSON として素直にパース
+export function parsePlanFromTextResult(
+  text: string,
+  window: { startDate: string; totalDays: number },
+  stages: number,
+): PlanDay[] | null {
+  // 途中で切れた JSON から一部の配列だけを救済すると、不完全な計画が残る。
+  let payload: unknown;
   try {
-    return extractPlanPayload(JSON.parse(t));
-  } catch {}
-
-  // 2) だめなら配列っぽい部分だけ拾って再パース（保険）
-  const start = t.indexOf("[");
-  const end = t.lastIndexOf("]");
-  if (start >= 0 && end > start) {
-    try {
-      return extractPlanPayload(JSON.parse(t.slice(start, end + 1)));
-    } catch {}
+    payload = JSON.parse(text);
+  } catch {
+    return null;
   }
-
-  return { plan: [] };
-}
-
-export function parsePlanFromText(text: string): PlanDay[] {
-  return parsePlanFromTextResult(text).plan;
+  const parsed = PlanResponseSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.plan.length !== stages) return null;
+  return expandStages(parsed.data.plan, window);
 }

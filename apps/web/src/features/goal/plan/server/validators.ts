@@ -30,15 +30,13 @@ export const GeneratePlanRequestSchema = z
   })
   .passthrough();
 
-export const PlanDaySchema = z
-  .object({
-    date: z.string(),
-    theme: z.string().optional(),
-    tasks: z.array(z.string()).optional(),
-  })
-  .passthrough();
-
-export const PlanResponseSchema = z.array(PlanDaySchema);
+// 生成結果は空白だけの課題や想定外の形式を許容しない。
+export const PlanResponseSchema = z.strictObject({
+  plan: z.array(z.strictObject({
+    theme: z.string().trim().min(1).max(60),
+    tasks: z.array(z.string().trim().min(1).max(80)).min(1).max(3),
+  })).min(1).max(14),
+});
 
 export function validateGeneratePlanRequest(body: unknown): { ok: true; value: GeneratePlanRequest } | { ok: false; error: string } {
   const parsed = GeneratePlanRequestSchema.safeParse(
