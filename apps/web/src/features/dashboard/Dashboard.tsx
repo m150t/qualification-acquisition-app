@@ -1,5 +1,6 @@
 "use client";
 
+import { deleteStudyData } from "./deleteStudyData";
 import { daysBetween, parseStudyDate, shiftStudyDate, studyDate } from "@/lib/studyDate";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -311,20 +312,6 @@ export default function Dashboard() {
     return 'こんばんは';
   }, []);
 
-
-  const clearUserData = async () => {
-    const authHeaders = await getAuthHeaders();
-    await fetch('/api/goals', {
-      method: 'DELETE',
-      headers: authHeaders,
-    }).catch((e) => console.error('failed to delete goal', e));
-
-    await fetch('/api/reports', {
-      method: 'DELETE',
-      headers: authHeaders,
-    }).catch((e) => console.error('failed to delete reports', e));
-  };
-
   const handlePassed = async () => {
     if (
       !window.confirm(
@@ -337,7 +324,9 @@ export default function Dashboard() {
     setIsProcessingResult(true);
     setStatusMessage(null);
     try {
-      await clearUserData();
+      await deleteStudyData(await getAuthHeaders());
+      setPlannedDates([]);
+      setTotalPlannedTasks(0);
       setGoal(null);
       setTasks([]);
       setReports([]);
