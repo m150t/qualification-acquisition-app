@@ -145,8 +145,9 @@ export async function postponePlanDay(params: { requestId: string; userId: strin
 export async function deleteGoal(params: { requestId: string; userId: string }) {
   const { requestId, userId } = params;
 
-  await deleteGoalItem(userId);
+  // 日報の削除が途中で止まっても、目標画面から再試行できるようにする。
   await deleteAllReportsForUser({ userId, requestId });
+  await deleteGoalItem(userId);
 
   log("info", "goals delete success", { requestId, userIdHash: hash8(userId) });
   return { ok: true, requestId };
