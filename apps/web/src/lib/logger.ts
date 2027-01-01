@@ -15,6 +15,9 @@ const ENV_KEYS_TO_REDACT = [
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
   "AWS_SESSION_TOKEN",
+  "DDB_ACCESS_KEY_ID",
+  "DDB_SECRET_ACCESS_KEY",
+  "VAPID_PRIVATE_KEY",
 ] as const;
 
 const SENSITIVE_META_KEYS = [
@@ -60,17 +63,17 @@ function redactString(value: string, secrets: string[]): string {
 function sanitizeLogValue(value: unknown, secrets: string[], seen: WeakSet<object>): unknown {
   if (typeof value === "string") return redactString(value, secrets);
 
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeLogValue(item, secrets, seen));
-  }
-
   if (value && typeof value === "object") {
     if (seen.has(value)) return "[Circular]";
     seen.add(value);
+    // 配列の中にある認証情報や循環参照も同じルールで扱う。
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeLogValue(item, secrets, seen));
+    }
 
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = sanitizeLogValue(v, secrets, seen);
+      out[k] = isSensitiveMetaKey(k) ? REDACTED : sanitizeLogValue(v, secrets, seen);
     }
     return out;
   }
@@ -80,7 +83,8 @@ function sanitizeLogValue(value: unknown, secrets: string[], seen: WeakSet<objec
 
 function isSensitiveMetaKey(key: string): boolean {
   const lowered = key.toLowerCase();
-  return SENSITIVE_META_KEYS.some((sensitiveKey) => lowered.includes(sensitiveKey));
+  return ENV_KEYS_TO_REDACT.some((name) => name.toLowerCase() === lowered)
+    || SENSITIVE_META_KEYS.some((sensitiveKey) => lowered.includes(sensitiveKey));
 }
 
 function sanitizeMeta(meta: Record<string, unknown>, secrets: string[]): Record<string, unknown> {
@@ -105,7 +109,7 @@ export function log(level: LogLevel, msg: string, meta: Record<string, unknown> 
   fn(
     JSON.stringify({
       level,
-      msg,
+      msg: redactString(msg, secrets),
       time: new Date().toISOString(),
       meta: sanitized,
     }),
