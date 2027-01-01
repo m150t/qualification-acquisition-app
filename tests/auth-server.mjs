@@ -25,7 +25,8 @@ test("Cognito の設定と署名を確認し、本人の ID だけを採用す�
   const { requireAuth } = requireWeb(filename);
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const keys = [{ kid: "local", ...publicKey.export({ format: "jwk" }) }];
-  t.mock.method(globalThis, "fetch", async () => Response.json({ keys }));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const fetchKeys = t.mock.method(globalThis, "fetch", async () => Response.json({ keys }));
   const claims = {
     iss: "https://cognito-idp.ap-northeast-1.amazonaws.com/test",
     client_id: "client", sub: "user", exp: Math.floor(Date.now() / 1000) + 300, token_use: "access",
@@ -39,10 +40,33 @@ test("Cognito の設定と署名を確認し、本人の ID だけを採用す�
     }));
   }
   assert.equal((await verify({})).userId, "user");
-  assert.equal((await verify({ token_use: "id", aud: "client" })).tokenUse, "id");
+  assert.equal(await verify({ token_use: "id", aud: "client" }), null);
   for (const change of [{ exp: 1 }, { exp: "invalid" }, { sub: 1 }, { sub: " " },
     { iss: "other" }, { client_id: "other" }, { token_use: "id", aud: "other" }]) {
     assert.equal(await verify(change), null);
   }
   assert.equal(await verify({}, { kid: "local" }), null);
+  const rotated = { kid: "rotated", alg: "RS256" };
+  assert.equal(await verify({}, rotated), null);
+  assert.equal(fetchKeys.mock.callCount(), 1);
+  assert.equal(fetchKeys.mock.calls[0].arguments[1].redirect, "error");
+  assert.ok(fetchKeys.mock.calls[0].arguments[1].signal instanceof AbortSignal);
+
+  // 鍵の切り替え時は並行リクエストが同じ更新を待つ。
+  t.mock.timers.tick(10_000);
+  keys[0] = { ...keys[0], kid: rotated.kid };
+  const results = await Promise.all([verify({}, rotated), verify({}, rotated)]);
+  assert.deepEqual(results.map(result => result?.userId), ["user", "user"]);
+  assert.equal(fetchKeys.mock.callCount(), 2);
+  assert.equal(await verify({}), null);
+
+  // キャッシュ期限後の取得失敗時は古い鍵で認証しない。
+  t.mock.timers.tick(6 * 60 * 60 * 1000);
+  const fresh = { exp: Math.floor(Date.now() / 1000) + 300 };
+  fetchKeys.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+  assert.equal(await verify(fresh, rotated), null);
+  assert.equal(await verify(fresh, rotated), null);
+  assert.equal(fetchKeys.mock.callCount(), 3);
+  t.mock.timers.tick(10_000);
+  assert.equal((await verify(fresh, rotated)).userId, "user");
 });
