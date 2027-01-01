@@ -1,28 +1,42 @@
-# メール認証と保護された API
+# Cognito でログインして本人の ID を取得する
 
-Next.js App Router でメール登録、確認コード入力、ログイン、API 認証、ログアウトを試すサンプル。Node.js 24 と npm を使う。QUALog 本体の設定や実データは不要。
+このディレクトリだけで動く Next.js のサンプルです。QUALog 本体の amplify_outputs.json や DynamoDB は使いません。[画面](app/page.tsx)は Amplify UI の Authenticator を使い、[API](app/api/me/route.ts)は aws-jwt-verify でアクセストークンを検証します。
 
-## 起動
+## まず AWS に接続せずに試す
 
-1. このディレクトリで `npm ci` を実行する。
-2. [既存のスターター](../../infra/qualog/starter.yaml) の出力 UserPoolId、UserPoolClientId を順に .env.local に設定する。メールログインと SRP を許可したシークレットなしの Cognito アプリクライアントを使う。未設定でも案内画面と API の拒否動作は試せる。
+Node.js 24 と npm を使い、リポジトリ直下から実行します。
 
-   ```dotenv
-   NEXT_PUBLIC_USER_POOL_ID=
-   NEXT_PUBLIC_USER_POOL_CLIENT_ID=
-   ```
+```sh
+cd examples/cognito
+npm ci
+npm test
+npm run typecheck
+npm run build
+npm run dev
+```
 
-3. `npm run dev` で起動し http://localhost:3000 を開く。登録後にメールで届くコードを入力し、ログインして「API の認証を確認」を押す。ユーザー ID を確認してログアウトする。実際の登録は指定したプールにユーザーを作成するため、開発用プールを使う。
-4. 次のアプリではこのフォルダの中身をプロジェクトルートに置く。Hosting のビルド前に上記2変数を設定する。公開値の変更後は再ビルドが必要。秘密鍵やクライアントシークレットは設定しない。
+設定がない場合、[トップページ](http://localhost:3000)に設定案内が出ます。別の端末で `curl -i http://localhost:3000/api/me` を実行すると 401 が返ります。テストは検証関数を差し替えて[応答の分岐](app/api/me/session.ts)を確認します。
 
-## 再利用する箇所
+## 開発用プールでログインする
 
-- apps/web/src/app/Providers.tsx の初期化を app/config.ts と app/page.tsx に分けた。Amplify UI の Authenticator がセッションを管理する。
-- apps/web/src/lib/authServer.ts の Bearer 認証を app/api/me/route.ts に移し、aws-jwt-verify で署名、発行元、期限、アクセストークン種別、クライアント ID を検証する。初回検証には Cognito 公開鍵への通信が必要。
-- apps/web/src/lib/apiRouteHelpers.ts のリクエスト ID をサーバー側で発行する。app/api/me/session.ts は検証済み sub だけを返す。機能追加時はこの値を所有者として権限を確認する。ログアウト済みでも発行済みトークンは期限まで署名検証を通る場合がある。
+メールでの登録と SRP 認証を許可した、シークレットなしのアプリクライアントを用意します。[starter.yaml](../../infra/qualog/starter.yaml) を使う場合は出力の UserPoolId と UserPoolClientId を順に examples/cognito/.env.local に設定します。
 
-## 確認
+```dotenv
+NEXT_PUBLIC_USER_POOL_ID=
+NEXT_PUBLIC_USER_POOL_CLIENT_ID=
+```
 
-`npm test` は検証関数を差し替えた HTTP 境界のテスト。実際の Cognito の動作は上記手順で別途確認する。
-`npm run typecheck` と `npm run build` で型と本番ビルドを検証する。
-`curl -i http://localhost:3000/api/me` は 401 と Cache-Control: no-store を返す。Bearer がありプール未設定なら 503、検証失敗なら 401 になる。
+両方ともブラウザに公開されます。秘密値は入れないでください。[設定処理](app/config.ts)は空白を除いて片方でも空なら未設定と扱います。変更後は開発サーバーを再起動し、本番用には再ビルドします。
+
+画面で登録すると指定先にユーザーが作成されます。メールの確認コードを入力し、ログインして「API の認証を確認」を押します。ユーザー ID を確認してログアウトします。
+
+## GET /api/me の結果を読む
+
+|条件|HTTP|意味|
+|---|---|---|
+|Bearer がない、または形式が不正|401|設定の有無にかかわらず拒否|
+|Bearer 形式だが検証器が未設定|503|プールとクライアントの設定が必要|
+|トークンの検証に失敗、または sub が空|401|署名、発行元、期限、用途、クライアント ID に加え、公開鍵の取得失敗も確認|
+|検証に成功|200|検証済みの sub を userId として返す|
+
+各応答に `Cache-Control: no-store` とサーバー発行の `x-request-id` が付きます。ログアウト後も発行済みトークンが期限まで検証を通る場合があります。

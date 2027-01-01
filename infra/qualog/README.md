@@ -1,50 +1,74 @@
-# QUALog の AWS 構成と再利用手順
+# QUALog の構成と AWS リソース
 
-[取得時のリソース一覧](#取得時のリソース一覧) は CloudFormation の記録。[tables.yaml](tables.yaml) は新しい環境でテーブルを作成するための独立したスタック。アプリのデプロイには接続していない。
+[アプリの処理経路](#アプリの処理経路)はリポジトリのコード、[利用リソース](#利用リソース)は運用時の記録と取得した設定に基づく。末尾に[取得した8ファイルの内訳](#取得時のリソース一覧)を残した。現在の AWS アカウントの状態は未確認。
 
 ## アプリの処理経路
 
-以下はリポジトリの実装と取得時の設定から読み取れる関係。AWS 上の現在の稼働状況は未確認。
+### 利用者が画面を開いたとき
+
+ブラウザからのアクセスで画面を表示する。ログイン後は操作に応じて API を呼ぶ。計画作成や日報の保存に定時処理は関与しない。
 
 ```mermaid
 flowchart LR
-  U[ブラウザ] -->|メール認証| C[Cognito]
-  U -->|Bearer| N[Amplify Hosting / Next.js API]
-  N -->|公開鍵で署名検証| C
-  N --> G[(StudyGoals)]
-  N --> R[(StudyReports)]
-  S[毎日 20 時 JST] --> L[通知 Lambda]
-  L -->|計画と購読先| G
-  L -->|実績の確認| R
-  L -->|Web Push| P[Push サービス]
-  P --> U
+  subgraph Hosting[Amplify Hosting / Next.js]
+    H[画面]
+    N[Next.js API]
+  end
+  U[ブラウザ] -->|画面を取得| H
+  U <-->|ログイン・トークン取得| C[Cognito]
+  U -->|アクセストークン| N
+  N -->|署名検証用の公開鍵を取得| C
+  N -->|資格を検索| M[(Certifications)]
+  N -->|独自資格| X[(CustomCertifications)]
+  N -->|計画・通知購読| G[(StudyGoals)]
+  N -->|日報・コメント| R[(StudyReports)]
+  N -->|計画案・コメント生成| O[OpenAI API]
 ```
 
-### 設計から学べること
+画面と API は同じ Next.js アプリに含まれる。[API 側でトークンを検証](../../apps/web/src/lib/authServer.ts)し、本人の ID を使って学習記録にアクセスする。OpenAI API を呼ぶのは生成を依頼したときだけ。
 
-- **アクセスパターン**　目標と購読先は userId でまとめて取得できる。日報は userId と日付で始まるソートキーを組み合わせ、対象者の指定日の記録を Query できる。[配信コード](../../amplify/functions/send-study-reminders/handler.ts) は日付の後に # を付けて検索する。日付だけを保存する設計に変える場合は読み取り側も合わせる。
-- **通知のコスト**　毎日の定時起動で常駐プロセスを省ける。一方で目標の Scan は登録件数に応じて読み取り量が増える。通知数と Lambda の所要時間を計測し、60 秒のタイムアウトに近づいたら対象者の索引とキューによる分割を検討する。
+### リマインダーを配信するとき
 
-## 取得したサンドボックスと Hosting
+[通知関数の定義](../../amplify/functions/send-study-reminders/resource.ts)にある時刻起動はこの経路だけに使う。以下はデプロイした場合の動作で、過去の配信実績は示していない。
 
 ```mermaid
-flowchart TD
-  H[Amplify Hosting / apps/web] --> W[Next.js]
-  W -->|DDB_GOALS_TABLE| G[StudyGoals]
-  W -->|DDB_REPORTS_TABLE| R[StudyReports]
-  subgraph Sandbox
-    B[backend] --> A[auth / Cognito]
-    B --> D[data / AppSync]
-    D --> M[table-manager / Lambda + Step Functions]
-    D --> T[todo / DynamoDB + resolvers]
-  end
+flowchart LR
+  S[毎日20時 日本時間] --> L[通知 Lambda]
+  L -->|予定と購読先を走査| G[(StudyGoals)]
+  L -->|対象日の実績を照会| R[(StudyReports)]
+  L -->|対象者のみ| P[Web Push サービス]
+  P --> B[購読したブラウザ]
 ```
 
-Hosting の環境変数から確認できた参照は上図の2件。5テーブルとも利用実績がある。Hosting と取得した sandbox が同じ認証環境を使うかは未確認。
+[配信処理](../../amplify/functions/send-study-reminders/handler.ts)は目標をページごとに Scan し、日報を利用者 ID と「日付＋#」で始まるキーで Query する。日報のキーを変えるときは通知側も合わせる。利用者が増えると走査量も増えるため、関数の制限時間（60秒）に対して処理時間を確認する。
 
-- [現行の Gen 2 定義](../../amplify/backend.ts) は [メール認証](../../amplify/auth/resource.ts) と [毎日20時の通知](../../amplify/functions/send-study-reminders/resource.ts) を登録している。取得した sandbox の Data 定義と異なる。AWS 削除前に通知関数とスケジュールの実在も確認する。
-- Hosting のビルドは apps/web で npm ci → npm run build、成果物は .next。設定名は AMPLIFY_DIFF_DEPLOY、AMPLIFY_MONOREPO_APP_ROOT、DDB_REGION、DDB_GOALS_TABLE、DDB_REPORTS_TABLE、OPENAI_API_KEY。元のキーは失効済み。再利用時は秘密値をビルド成果物に含めず、サーバー側で管理する。
-- CDKToolkit は Amplify 作成時に導入した共有可能な基盤。AppConfig 等の既定設定とともにアプリの再作成対象から除外した。S3 上のコードや生成テンプレート、元のエクスポート、利用者データも含まない。
+## 利用リソース
+
+|用途|対象|確認できた範囲|
+|---|---|---|
+|Web 公開|Amplify Hosting のアプリ、ブランチ、ドメイン関連付け|取得時は apps/web をビルド。Route 53 でのドメイン自動更新停止は[終了時の記録](../../docs/lessons.md#終了時の判断と対応状況)を参照|
+|本人確認|Cognito|QUALog 専用。取得した sandbox のプールと Hosting が使ったプールの同一性は未確認|
+|学習データ|DynamoDB の StudyGoals、StudyReports|Hosting の設定に両テーブルの指定あり。Web と通知関数の双方が参照|
+|資格データ|DynamoDB の Certifications、CustomCertifications|Web が参照。Hosting の取得設定にはこの2件の名前指定なし|
+|Todo|DynamoDB の5つ目のテーブル|5件とも利用実績あり。取得した sandbox に AppSync と Todo の定義あり。現行 Web の学習経路とは分けて扱う|
+|通知|Lambda、定時スケジュール|[現行の Gen 2 定義](../../amplify/backend.ts)に認証と通知を登録。取得した sandbox の auth・data 構成とは異なる|
+|環境構築|CDKToolkit|Amplify 作成時に導入。他のスタックでも共有できるため撤去時は依存先を確認|
+
+取得した sandbox にはテーブル管理用の Lambda と Step Functions も含まれる。アカウント内で検出した AppConfig、App Runner、Athena、Cassandra 等は、取得記録だけでは QUALog が利用したと判断できない。
+
+### 取得時のビルド設定
+
+Hosting のビルドは apps/web で npm ci → npm run build、成果物は .next。設定名は AMPLIFY_DIFF_DEPLOY、AMPLIFY_MONOREPO_APP_ROOT、DDB_REGION、DDB_GOALS_TABLE、DDB_REPORTS_TABLE、OPENAI_API_KEY。元のキーは失効済み。再利用時は秘密値をビルド成果物に含めず、サーバー側で管理する。
+
+## 再利用するテンプレートの選び方
+
+|目的|ファイル|別途必要なもの|
+|---|---|---|
+|空のテーブルを作る|[tables.yaml](tables.yaml)|Web と通知関数への接続設定|
+|テーブルへの権限を付ける|[dynamodb-access.yaml](dynamodb-access.yaml)|既存の実行ロール2つとテーブル名|
+|別アプリの認証と定時実行を試す|[starter.yaml](starter.yaml)|アプリの処理、データ保存、通知配信|
+
+いずれも新規環境向け。元のサービス全体を復元するテンプレートではない。元のエクスポート、利用者データ、秘密値は含めない。
 
 ## テンプレートの検証
 
@@ -89,7 +113,9 @@ cfn-lint infra/qualog/*.yaml
 |AI|OPENAI_API_KEY はサーバー専用。PLAN_API_TIMEOUT_MS は既定30秒、FEEDBACK_API_TIMEOUT_MS は既定8秒。設定値の単位はミリ秒です。|
 |Web Push|Web の VAPID_PUBLIC_KEY と Lambda 側の公開鍵を一致させます。購読情報は StudyGoals の pushSubscriptions 属性に保存します。|
 
-[通知関数の定義](../../amplify/functions/send-study-reminders/resource.ts) は Amplify シークレットとして VAPID_PUBLIC_KEY、VAPID_PRIVATE_KEY を参照します。VAPID には P-256 の鍵ペアを使い、公開鍵と32バイトの秘密鍵を URL セーフな Base64 で設定します。再利用時は連絡先、リージョン、テーブル名を確認してください。
+[通知関数の定義](../../amplify/functions/send-study-reminders/resource.ts) は Amplify シークレットとして VAPID_PUBLIC_KEY、VAPID_PRIVATE_KEY を参照します。VAPID には P-256 の鍵ペアを使い、公開鍵と32バイトの秘密鍵を URL セーフな Base64 で設定します。再利用時は VAPID_SUBJECT の連絡先と DDB_REGION の固定値を変更してください。
+
+**Web の設定は通知関数に引き継がれません。** 現在の関数定義にはテーブル名の指定がなく、既定では StudyGoals と StudyReports を参照します。tables.yaml を使う場合は、関数の environment にも DDB_GOALS_TABLE と DDB_REPORTS_TABLE を追加し、Web と同じ物理名を渡してください。IAM ポリシーの対象も合わせます。
 
 ### DynamoDB の実行ロールへの移行
 
@@ -102,22 +128,12 @@ cfn-lint infra/qualog/*.yaml
 
 ローカルでは SSO でログインした開発用 AWS_PROFILE を使います。SDK は環境変数も参照するため、接続先を確認してから実行してください。ロールを作り直す場合は権限スタックの関連付けも更新し、撤去時はロールより先に権限スタックを削除します。
 
-## 次のアプリで使う [starter.yaml](starter.yaml)
+## starter.yaml で認証と定時実行を試す
 
 新しい AWS 環境用の独立した CloudFormation スタック。既存の Amplify Gen 2 と並行して同じ認証基盤を管理しない。ユーザー、データ、Web Push の購読情報は移行しない。
 
 1. `cfn-lint infra/qualog/*.yaml` で検証し、CloudFormation で新規スタックの変更セットを確認する。IAM ロール作成には CAPABILITY_IAM が必要。初期値では Cognito、Lambda、14日保存のログ、IAM ロール、無効な Scheduler が作成対象になる。作成・利用には料金が発生し得る。
-2. メールアドレスで登録し、メール確認後に SRP でログインする。ブラウザ用クライアントはシークレット不要。出力 UserPoolId と UserPoolClientId を下記の公開設定に使う。Amplify JS v6 の初期化例を示す。
-
-```ts
-import { Amplify } from "aws-amplify";
-
-const userPoolId = process.env.NEXT_PUBLIC_USER_POOL_ID;
-const userPoolClientId = process.env.NEXT_PUBLIC_USER_POOL_CLIENT_ID;
-if (!userPoolId || !userPoolClientId) throw new Error("Cognito の設定が必要です");
-Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId } } });
-```
-
+2. 出力 UserPoolId と UserPoolClientId を[独立した認証サンプル](../../examples/cognito/README.md)に設定し、登録から API 呼び出しまで試す。
 3. WorkerName の Lambda を空のイベントで試し、ログに daily と ok が出ることを確認する。ScheduleState を ENABLED にすると毎日20時（東京）に実行する。通知処理、DynamoDB アクセス権、外部 API キーは含まない。業務処理を追加する際は再実行時の重複を防ぎ、必要なテーブルだけに実行ロールの権限を付与する。
 4. Hosting は任意。新しい Next.js リポジトリに Amplify GitHub App のアクセスを許可し、同一リージョンの Secrets Manager に接続用トークンをプレーンテキストの単一値として保存する。デプロイロールに対象の GetSecretValue 権限を付ける。Repository に GitHub HTTPS URL、GitHubTokenSecretName にシークレット名、BranchName に対象ブランチを指定する。トークンの値は入力しない。公開設定2件は自動で渡る。自動ビルドは無効のため Amplify で手動ビルドする。
 5. Hosting はルートに package-lock.json があり npm run build で .next を出力する構成を想定する。旧 apps/web 構成ではビルド設定を調整する。テーブルは必要に応じて別途 tables.yaml で作成する。
@@ -126,7 +142,7 @@ Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId } } });
 
 ## 取得時のリソース一覧
 
-8つのテンプレートを種類別に集計。件数は定義数で、実在数ではない。inventory 内の CDKToolkit は bootstrap と内容が一致したため一度だけ集計した。
+8つのテンプレートを種類別に集計。件数は定義数で、実在数ではない。inventory の20件のうち CDKToolkit スタックへの参照1件は除外し、内訳は bootstrap に掲載した。入れ子のスタックとその中のリソースも別々に載るため、各表の合計は削除対象数にならない。
 
 <details>
 <summary>テンプレート別の内訳を表示</summary>
