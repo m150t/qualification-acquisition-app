@@ -2,6 +2,8 @@ import { createCipheriv, createECDH, createPrivateKey, createSign, hkdfSync, ran
 import { DynamoDBDocumentClient, paginateQuery, paginateScan, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 
+import { parseSubscription } from "../../../shared/pushSubscription";
+
 type Subscription = {
   userId: string;
   endpoint: string;
@@ -128,6 +130,8 @@ async function sendPush(subscription: Subscription, payload: object): Promise<Re
   if (!publicKey || !privateKey) throw new Error("VAPID keys are not configured");
   return fetch(subscription.endpoint, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
     headers: {
       Authorization: vapidAuthorization(subscription.endpoint, publicKey, privateKey),
       "Content-Encoding": "aes128gcm",
@@ -167,8 +171,23 @@ export const handler = async (): Promise<{ sent: number; removed: number }> => {
       : { title: "今日のタスクが残っています", body: "少しだけでも大丈夫。今日の学習を記録しましょう。", url: "/home" };
     const activeSubscriptions: NonNullable<Goal["pushSubscriptions"]> = [];
     for (const stored of goal.pushSubscriptions ?? []) {
-      const subscription: Subscription = { userId: goal.userId, endpoint: stored.endpoint, ...stored.keys };
-      const response = await sendPush(subscription, payload);
+      // 登録時の検証導入前に保存されたデータも、送信直前に確認する。
+      const parsed = parseSubscription(stored);
+      if (!parsed) {
+        activeSubscriptions.push(stored);
+        continue;
+      }
+      const subscription: Subscription = { userId: goal.userId, endpoint: parsed.endpoint, ...parsed.keys };
+      let response: Response;
+      try {
+        response = await sendPush(subscription, payload);
+      } catch (error) {
+        // 通信失敗時は購読を残し、ほかの端末の配信を続ける。
+        if (!(error instanceof TypeError) && !(error instanceof DOMException)) throw error;
+        console.warn("Push delivery failed");
+        activeSubscriptions.push(stored);
+        continue;
+      }
       if (response.ok) sent += 1;
       if (response.status === 404 || response.status === 410) removed += 1;
       else activeSubscriptions.push(stored);

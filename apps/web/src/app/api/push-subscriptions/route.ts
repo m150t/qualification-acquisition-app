@@ -2,20 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/authServer";
 import { deletePushSubscription, savePushSubscription } from "@/features/notifications/server/repo";
-
-type SubscriptionBody = {
-  endpoint?: unknown;
-  keys?: { p256dh?: unknown; auth?: unknown };
-};
-
-function parseSubscription(value: unknown) {
-  const body = value && typeof value === "object" ? value as SubscriptionBody : {};
-  const endpoint = typeof body.endpoint === "string" ? body.endpoint : "";
-  const p256dh = typeof body.keys?.p256dh === "string" ? body.keys.p256dh : "";
-  const auth = typeof body.keys?.auth === "string" ? body.keys.auth : "";
-  if (!endpoint.startsWith("https://") || !p256dh || !auth) return null;
-  return { endpoint, keys: { p256dh, auth } };
-}
+import { parseSubscription } from "../../../../../../shared/pushSubscription";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth(req);
