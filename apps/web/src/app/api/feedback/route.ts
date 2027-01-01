@@ -3,6 +3,7 @@
 // ==================================================
 import type { NextRequest} from "next/server";
 import { NextResponse } from "next/server";
+import { checkAiRateLimit } from "@/lib/rateLimit";
 import { requireAuth } from "@/lib/authServer";
 import { requestIdOf, isServiceError } from "@/lib/apiRouteHelpers";
 import { generateFeedback } from "@/features/reports/feedback/server/service";
@@ -13,6 +14,9 @@ export async function POST(req: NextRequest) {
   const auth = await requireAuth(req);
   if (!auth) return NextResponse.json({ error: "unauthorized", requestId }, { status: 401 });
 
+  const limited = checkAiRateLimit("feedback", auth.userId, requestId);
+  if (limited) return limited;
+
   const body = await req.json().catch(() => ({}));
 
   // NOTE: service 側の入力名は input に寄せる
@@ -20,7 +24,6 @@ export async function POST(req: NextRequest) {
     requestId,
     userId: auth.userId,
     input: body,
-    headers: req.headers,
   });
 
   if (isServiceError(res)) {

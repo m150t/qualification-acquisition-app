@@ -15,35 +15,6 @@ type FeedbackRequest = {
   tasksCompleted?: number | string | null;
 };
 
-const feedbackRateLimitStore = new Map<string, { count: number; resetAt: number }>();
-
-function getClientIp(headers: Headers): string {
-  const xff = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const rip = headers.get("x-real-ip")?.trim();
-  return xff || rip || "unknown";
-}
-
-function rateLimit(key: string, options: { limit: number; windowMs: number }) {
-  const now = Date.now();
-  const prev = feedbackRateLimitStore.get(key);
-
-  if (!prev || now >= prev.resetAt) {
-    const next = { count: 1, resetAt: now + options.windowMs };
-    feedbackRateLimitStore.set(key, next);
-    return { ok: true as const, remaining: Math.max(0, options.limit - 1), resetAt: next.resetAt };
-  }
-
-  const count = prev.count + 1;
-  const next = { count, resetAt: prev.resetAt };
-  feedbackRateLimitStore.set(key, next);
-
-  return {
-    ok: count <= options.limit,
-    remaining: Math.max(0, options.limit - count),
-    resetAt: next.resetAt,
-  };
-}
-
 const MODEL = "gpt-4.1-mini";
 const MAX_CONTENT_LENGTH = 4000;
 
@@ -60,9 +31,8 @@ export async function generateFeedback(params: {
   requestId: string;
   userId: string;
   input: FeedbackRequest;
-  headers: Headers; // rateLimit用
 }) {
-  const { requestId, userId, input, headers } = params;
+  const { requestId, userId, input } = params;
 
   const date = String(input?.date ?? "").trim();
   const content = String(input?.content ?? "").trim();
@@ -72,14 +42,6 @@ export async function generateFeedback(params: {
   if (!date) return badRequest("date is required");
   if (content.length > MAX_CONTENT_LENGTH) return badRequest("content is too long");
   const normalizedContent = content || "（メモ入力なし）";
-
-  // --- rate limit（reports/feedback 用）
-  const ip = getClientIp(headers);
-  const limiter = rateLimit(`feedback:${userId}:${ip}`, { limit: 10, windowMs: 60_000 });
-  if (!limiter.ok) {
-    const retryAfter = Math.max(1, Math.ceil((limiter.resetAt - Date.now()) / 1000));
-    return { status: 429, error: `rate limit exceeded (retry after ${retryAfter}s)` };
-  }
 
   log("info", "feedback input", {
     requestId,
