@@ -4,6 +4,7 @@
 // ==================================================
 
 import {
+  paginateQuery,
   PutCommand,
   QueryCommand,
   UpdateCommand,
@@ -44,21 +45,23 @@ export async function putReport(item: ReportItem) {
 
 /** ユーザーの日報一覧（新しい順） */
 export async function listReports(userId: string) {
-  const res = await ddb.send(
-    new QueryCommand({
-      TableName: REPORTS_TABLE,
-      KeyConditionExpression: "userId = :uid",
-      ExpressionAttributeValues: { ":uid": userId },
-      ScanIndexForward: false, // sort key 降順（新しい順）
-    }),
-  );
-
-  return (res.Items ?? []) as ReportItem[];
+  // Query は 1 MB 単位で区切られる。集計に必要な過去の記録も順に取得する。
+  const pages = paginateQuery({ client: ddb }, {
+    TableName: REPORTS_TABLE,
+    KeyConditionExpression: "userId = :uid",
+    ExpressionAttributeValues: { ":uid": userId },
+    ScanIndexForward: false,
+  });
+  const reports: ReportItem[] = [];
+  for await (const page of pages) {
+    for (const item of page.Items ?? []) reports.push(item as ReportItem);
+  }
+  return reports;
 }
 
 /**
  * 同一 reportDate のうち「最新の1件」のキーを返す
- * - PATCH は “その日付の最新の記録にAIコメントを付与する” という仕様になる
+ * - 保存時刻を送信しない旧クライアントとの互換用
  */
 export async function findLatestReportKeyByReportDate(userId: string, reportDate: string) {
   const res = await ddb.send(
@@ -89,6 +92,8 @@ export async function updateAiComment(
     new UpdateCommand({
       TableName: REPORTS_TABLE,
       Key: key,
+      // AI の応答待ちに削除された日報を再作成しない。
+      ConditionExpression: "attribute_exists(userId)",
       UpdateExpression: "SET aiComment = :c",
       ExpressionAttributeValues: { ":c": aiComment },
     }),
