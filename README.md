@@ -59,12 +59,23 @@ npm run build:web
 
 |用途|設定|
 |---|---|
-|データ保存|既定リージョンは ap-northeast-1。DDB_REGION で変更できます。Web サーバーは明示的な認証情報を省くと AWS SDK の既定の認証情報を使います。接続先と権限を確認してください。|
+|データ保存|既定リージョンは ap-northeast-1。DDB_REGION で変更できます。Web と通知関数は AWS SDK の標準認証情報チェーンを使います。下記のロール設定を先に確認してください。|
 |テーブル名|DDB_GOALS_TABLE、DDB_REPORTS_TABLE、DDB_CERTIFICATIONS_TABLE、DDB_CUSTOM_CERTIFICATIONS_TABLE。既定値は順に StudyGoals、StudyReports、Certifications、CustomCertifications です。|
 |AI|OPENAI_API_KEY はサーバー専用。PLAN_API_TIMEOUT_MS は既定30秒、FEEDBACK_API_TIMEOUT_MS は既定8秒。設定値の単位はミリ秒です。|
 |Web Push|Web の VAPID_PUBLIC_KEY と Lambda 側の公開鍵を一致させます。購読情報は StudyGoals の pushSubscriptions 属性に保存します。|
 
-[通知関数の定義](amplify/functions/send-study-reminders/resource.ts) は Amplify シークレットとして VAPID_PUBLIC_KEY、VAPID_PRIVATE_KEY、DDB_ACCESS_KEY_ID、DDB_SECRET_ACCESS_KEY を参照します。VAPID には P-256 の鍵ペアを使い、公開鍵と32バイトの秘密鍵を URL セーフな Base64 で設定します。再利用時は連絡先、リージョン、テーブル名を確認し、DynamoDB へのアクセスには実行ロールへの移行を検討してください。
+[通知関数の定義](amplify/functions/send-study-reminders/resource.ts) は Amplify シークレットとして VAPID_PUBLIC_KEY、VAPID_PRIVATE_KEY を参照します。VAPID には P-256 の鍵ペアを使い、公開鍵と32バイトの秘密鍵を URL セーフな Base64 で設定します。再利用時は連絡先、リージョン、テーブル名を確認してください。
+
+### DynamoDB の実行ロールへの移行
+
+**稼働中の環境では自動デプロイ前に権限を設定してください。** 終了済みの環境を記録のために再作成する必要はありません。
+
+1. Amplify Hosting の対象ブランチに SSR コンピューティングロールを設定し、通知 Lambda の実行ロールも確認します。ビルド用サービスロールとは区別します。
+2. テーブルと同じアカウント・リージョンで [権限テンプレート](infra/qualog/dynamodb-access.yaml) を CAPABILITY_IAM 付きで適用します。WebRole と ReminderRole には別々の既存ロール名（ARN は不可）を指定し、4テーブルの名前を実環境に合わせます。Web には4テーブルの操作、通知には目標の Scan・UpdateItem と日報の Query を許可します。既存の広い権限は別途確認してください。
+3. Web と通知関数をデプロイし、検証用アカウントで目標の保存、日報の登録・取得、通知配信を確認します。AccessDenied が出た場合はロール、テーブル名、リージョンを照合します。
+4. 旧キーの他の利用先がないことを確認し、IAM で無効化してから削除します。Amplify の環境変数、ビルド設定、シークレットから DDB_ACCESS_KEY_ID と DDB_SECRET_ACCESS_KEY を除去します。AWS 標準の環境変数に固定キーを移さないでください。
+
+ローカルでは SSO でログインした開発用 AWS_PROFILE を使います。SDK は環境変数も参照するため、接続先を確認してから実行してください。ロールを作り直す場合は権限スタックの関連付けも更新し、撤去時はロールより先に権限スタックを削除します。
 
 ## 次のプロジェクトに持ち出すもの
 

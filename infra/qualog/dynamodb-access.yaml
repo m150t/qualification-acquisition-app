@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Attach separate DynamoDB permissions to existing QUALog runtime roles.
+Parameters:
+  WebRole:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{1,64}'
+  ReminderRole:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{1,64}'
+  Goals:
+    Type: String
+    Default: StudyGoals
+    AllowedPattern: '[A-Za-z0-9_.-]{3,255}'
+  Reports:
+    Type: String
+    Default: StudyReports
+    AllowedPattern: '[A-Za-z0-9_.-]{3,255}'
+  Certifications:
+    Type: String
+    Default: Certifications
+    AllowedPattern: '[A-Za-z0-9_.-]{3,255}'
+  CustomCertifications:
+    Type: String
+    Default: CustomCertifications
+    AllowedPattern: '[A-Za-z0-9_.-]{3,255}'
+Rules:
+  SeparateRoles:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref WebRole, !Ref ReminderRole]]
+        AssertDescription: Use distinct web and reminder roles.
+Resources:
+  WebAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Roles: [!Ref WebRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Goals}'
+          - Effect: Allow
+            Action: [dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:BatchWriteItem]
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Reports}'
+          - Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:Scan]
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Certifications}'
+          - Effect: Allow
+            Action: [dynamodb:PutItem, dynamodb:Scan, dynamodb:BatchWriteItem]
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CustomCertifications}'
+  ReminderAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Roles: [!Ref ReminderRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [dynamodb:Scan, dynamodb:UpdateItem]
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Goals}'
+          - Effect: Allow
+            Action: dynamodb:Query
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Reports}'
